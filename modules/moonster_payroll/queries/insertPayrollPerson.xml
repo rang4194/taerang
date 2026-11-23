@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<query id="insertPayrollPerson" action="insert">
+	<tables>
+		<table name="moonster_payroll_person" />
+	</tables>
+	<columns>
+		<column name="person_srl" var="person_srl" filter="number" notnull="notnull" />
+		<column name="file_srl" var="file_srl" filter="number" notnull="notnull" />
+		<column name="income_type" var="income_type" notnull="notnull" />
+		<column name="row_no" var="row_no" filter="number" default="0" />
+		<column name="emp_code" var="emp_code" />
+		<column name="name" var="name" />
+		<column name="rrn_enc" var="rrn_enc" />
+		<column name="rrn_mask" var="rrn_mask" />
+		<column name="dept" var="dept" />
+		<column name="rank" var="rank" />
+		<column name="pay" var="pay" default="0" />
+		<column name="ded" var="ded" default="0" />
+		<column name="net" var="net" default="0" />
+		<column name="tax" var="tax" default="0" />
+		<column name="attr_raw" var="attr_raw" />
+		<column name="paid_raw" var="paid_raw" />
+		<column name="items" var="items" />
+	</columns>
+</query>

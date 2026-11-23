@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<table name="moonster_payroll_person">
+	<column name="person_srl" type="bigint" size="11" notnull="notnull" primary_key="primary_key" />
+	<column name="file_srl" type="bigint" size="11" notnull="notnull" index="idx_file_srl" />
+	<column name="income_type" type="varchar" size="10" notnull="notnull" />
+	<column name="row_no" type="number" size="11" notnull="notnull" default="0" />
+	<column name="emp_code" type="varchar" size="40" />
+	<column name="name" type="varchar" size="100" />
+	<column name="rrn_enc" type="text" />
+	<column name="rrn_mask" type="varchar" size="20" />
+	<column name="dept" type="varchar" size="100" />
+	<column name="rank" type="varchar" size="100" />
+	<column name="pay" type="bigint" size="20" notnull="notnull" default="0" />
+	<column name="ded" type="bigint" size="20" notnull="notnull" default="0" />
+	<column name="net" type="bigint" size="20" notnull="notnull" default="0" />
+	<column name="tax" type="bigint" size="20" notnull="notnull" default="0" />
+	<column name="attr_raw" type="varchar" size="20" />
+	<column name="paid_raw" type="varchar" size="20" />
+	<column name="items" type="bigtext" />
+</table>

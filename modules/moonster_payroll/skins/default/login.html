@@ -1,0 +1,64 @@
+@version(2)
+@load('css/skin.css')
+
+<div class="mp mp-login" id="moonster-payroll">
+	<section class="mp-card mp-login-card" id="mwl">
+		<h1 class="mp-title">{{ $mp_title }}</h1>
+		@if ($mp_denied)
+		<p class="mp-flash is-warn">권한이 없는 계정입니다.</p>
+		<a class="mp-btn is-primary is-block" href="{{ $mp_logout }}">다른 계정으로 로그인</a>
+		@else
+		@if ($mp_qr_req)
+		<p class="mp-flash is-info mp-qr-req"><b>PC 로그인 요청</b><br />이 휴대폰에서 로그인하면 PC 에 보이는 숫자를 누르는 화면으로 넘어갑니다.</p>
+		@endif
+		@if ($mp_login_error)
+		<p class="mp-flash is-danger" role="alert">{{ $mp_login_error }}</p>
+		@endif
+		<form action="./" method="post" class="mp-form mp-login-form" id="mwl_pw" data-mp-busy>
+			@csrf
+			<input type="hidden" name="mid" value="{{ $mid }}" />
+			<input type="hidden" name="act" value="procMemberLogin" />
+			<input type="hidden" name="success_return_url" value="{{ $mp_here }}" />
+			<input type="hidden" name="error_return_url" value="{{ $mp_here }}" />
+			<input type="hidden" name="xe_validator_id" value="moonster_payroll/login" />
+			<label class="mp-field">
+				<span>{{ $mp_id_label }}</span>
+				<input type="text" name="user_id" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus />
+			</label>
+			<label class="mp-field">
+				<span>비밀번호</span>
+				<input type="password" name="password" autocomplete="current-password" required />
+			</label>
+			<label class="mp-check is-small"><input type="checkbox" name="keep_signed" value="Y" /><span>로그인 유지</span></label>
+			<button type="submit" class="mp-btn is-primary is-block">로그인</button>
+			@if ($mp_qr)
+			<button type="button" class="mp-btn is-block mp-qr-open mwl-qr-open"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><path d="M14.5 14.5h2.5v2.5M20.5 14.5v.01M14.5 20.5h6M20.5 17.5v3"/></svg>휴대폰으로 QR 로그인</button>
+			@endif
+		</form>
+		@if ($mp_qr)
+		{{-- QR 로그인 화면 (moonster_qrlogin 모듈의 qrlogin.js 가 id 로 찾아 씀. 버튼 누를 때만 QR 만듦) --}}
+		<div class="mp-qrp mwl-qrp" id="mwl_qrp" hidden>
+			<h2 class="mp-h2 mwl-qrp-title" id="mwl_qr_title" tabindex="-1">휴대폰으로 QR 로그인</h2>
+			<p class="mp-desc" id="mwl_qr_desc">휴대폰 카메라로 찍으세요. 휴대폰이 로그인 안 돼 있으면 찍은 뒤 로그인하면 됩니다.</p>
+			<div class="mp-qr-box mwl-qr-box" id="mwl_qr_box"></div>
+			<p class="mp-qr-num"><span id="mwl_qr_numlab">휴대폰에서 이 숫자를 누르세요</span> <b class="mwl-qr-code">--</b></p>
+			<div class="mp-qr-bar"><i id="mwl_qr_bar"></i></div>
+			<p class="mp-qr-time" id="mwl_qr_time" aria-live="polite"></p>
+			<button type="button" class="mp-btn is-block" id="mwl_qr_new" hidden>새 QR 만들기</button>
+			<p class="mp-flash is-danger" id="mwl_qr_err" role="alert" hidden></p>
+			<ol class="mp-qr-steps">
+				<li id="mwl_qr_step1">휴대폰 카메라로 QR 찍기</li>
+				<li>휴대폰에서 로그인 (돼 있으면 건너뜀)</li>
+				<li>숫자 <b class="mwl-qr-code">--</b> 누르기 → 이 PC 저절로 로그인</li>
+			</ol>
+			<p class="mp-login-sub"><a href="#" id="mwl_qr_back">← 아이디로 로그인</a></p>
+		</div>
+		<script src="{{ \RX_BASEURL }}modules/moonster_qrlogin/views/js/qrcode.js"></script>
+		<script src="{{ \RX_BASEURL }}modules/moonster_qrlogin/views/js/qrlogin.js"></script>
+		@endif
+		@if ($mp_signup)
+		<p class="mp-login-sub"><a href="{{ $mp_signup }}">회원가입</a></p>
+		@endif
+		@endif
+	</section>
+</div>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<query id="insertPayrollFile" action="insert">
+	<tables>
+		<table name="moonster_payroll_file" />
+	</tables>
+	<columns>
+		<column name="file_srl" var="file_srl" filter="number" notnull="notnull" />
+		<column name="member_srl" var="member_srl" filter="number" default="0" />
+		<column name="bizno" var="bizno" notnull="notnull" />
+		<column name="attr_ym" var="attr_ym" notnull="notnull" />
+		<column name="company" var="company" />
+		<column name="filename" var="filename" />
+		<column name="tab_counts" var="tab_counts" />
+		<column name="people" var="people" filter="number" default="0" />
+		<column name="pay_total" var="pay_total" default="0" />
+		<column name="ded_total" var="ded_total" default="0" />
+		<column name="net_total" var="net_total" default="0" />
+		<column name="meta" var="meta" />
+		<column name="regdate" var="regdate" notnull="notnull" />
+	</columns>
+</query>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<module>
+
+	<actions>
+		<!-- 프론트: 화면 하나 (사업장 현황·급여 파일 업로드, ym=신고월). 페이지 '관리' 권한자 + 최고관리자만 (controllers/Front.php _guard) -->
+		<action name="dispMoonsterPayrollIndex" class="Controllers\Front" index="true" />
+		<action name="procMoonsterPayrollUpload" class="Controllers\Front" />
+		<action name="procMoonsterPayrollRemove" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSetAttr" class="Controllers\Front" />
+		<action name="procMoonsterPayrollAssign" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSaveConfig" class="Controllers\Front" />
+		<!-- 목록이 오래된 시트 보관본으로 떴을 때 뒤에서 새로 읽기 (JSON) -->
+		<action name="procMoonsterPayrollSheetRefresh" class="Controllers\Front" />
+		<!-- 내 정보: 로그인 이메일·비밀번호 바꾸기 (지금 비밀번호 확인) -->
+		<action name="procMoonsterPayrollSaveAccount" class="Controllers\Front" />
+
+		<!-- 관리자 -->
+		<action name="dispMoonster_payrollAdminIndex" class="Controllers\Admin" admin-index="true" menu-name="moonster_payroll" />
+		<!-- 관리자: 구글 시트 설정(시트 ID·탭·서비스 계정 키 경로) 저장·연결 확인 -->
+		<action name="procMoonster_payrollAdminSaveConfig" class="Controllers\Admin" />
+	</actions>
+
+	<classes>
+		<class type="default" name="Controllers\Base" />
+		<class type="install" name="Controllers\Base" />
+	</classes>
+
+	<menus>
+		<menu name="moonster_payroll" type="all">
+			<title xml:lang="ko">급여 엑셀 변환</title>
+			<title xml:lang="en">Payroll Excel</title>
+		</menu>
+	</menus>
+	<grants></grants>
+
+	<eventHandlers>
+		<eventHandler after="menu.getModuleListInSitemap" class="Controllers\EventHandlers" method="triggerModuleListInSitemap" />
+		<!-- QR 로그인: 휴대폰이 로그인 안 된 채 QR 을 찍으면 라이믹스 기본 로그인 대신 이 모듈 로그인 화면으로 (웍스 로그인 카드 스킨이 없는 사이트) -->
+		<eventHandler before="moduleHandler.init" class="Controllers\EventHandlers" method="triggerQrApproveLogin" />
+	</eventHandlers>
+
+</module>

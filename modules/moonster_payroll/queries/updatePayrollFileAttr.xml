@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<query id="updatePayrollFileAttr" action="update">
+	<tables>
+		<table name="moonster_payroll_file" />
+	</tables>
+	<columns>
+		<column name="attr_ym" var="attr_ym" notnull="notnull" />
+		<column name="regdate" var="regdate" notnull="notnull" />
+	</columns>
+	<conditions>
+		<condition operation="equal" column="file_srl" var="file_srl" filter="number" notnull="notnull" />
+	</conditions>
+</query>

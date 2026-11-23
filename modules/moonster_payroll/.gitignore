@@ -1,0 +1,8 @@
+# moonster 공통 (모든 저장소 같은 규칙)
+.claude/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.bak
+before-*/

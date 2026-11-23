@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<query id="getPayrollFilesByAttr" action="select">
+	<tables>
+		<table name="moonster_payroll_file" />
+	</tables>
+	<columns>
+		<column name="file_srl" />
+		<column name="bizno" />
+		<column name="attr_ym" />
+		<column name="company" />
+		<column name="filename" />
+		<column name="regdate" />
+	</columns>
+	<conditions>
+		<condition operation="equal" column="member_srl" var="member_srl" filter="number" notnull="notnull" />
+		<condition operation="equal" column="attr_ym" var="attr_ym" notnull="notnull" pipe="and" />
+	</conditions>
+</query>

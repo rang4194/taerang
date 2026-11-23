@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<skin version="0.2">
+	<title xml:lang="ko">급여 엑셀 변환 기본 스킨</title>
+	<title xml:lang="en">Payroll Excel Default Skin</title>
+	<description xml:lang="ko">모바일 우선 4단계(업로드·점검·사원매칭·변환) 화면</description>
+	<version>0.16.0</version>
+	<date>2026-11-22</date>
+	<author email_address="" link="https://moonster.kr">
+		<name xml:lang="ko">mOOnster</name>
+	</author>
+</skin>
