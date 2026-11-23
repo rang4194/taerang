@@ -6,14 +6,18 @@ use Rhymix\Framework\DB as RxDB;
 use Rhymix\Framework\Security;
 
 /**
- * 읽은 값 DB 보관 (원본 엑셀은 보관 시간이 지나면 지워져도 값은 남음)
- *  - moonster_payroll_file   : 회원 × 사업장 × 귀속월 1줄 (같은 셋이면 새 값으로 바꿈)
- *  - moonster_payroll_person : 사람마다 1줄 (근로·사업·기타·일용), 항목별 금액은 items(JSON)
- *  - 주민번호는 사이트 키로 암호화해 저장 (rrn_enc), 꺼낼 때 rrn() 으로 풂
+ * 읽은 값 DB 보관 (원본 엑셀은 저장 뒤 바로 지움)
+ *  - moonster_payroll_file   : 사업장 × 귀속월 1줄 (사이트 전체 공용. 같은 사업장·귀속월을 다시 올리면 새 값으로 바꿈)
+ *  - moonster_payroll_person : 사람마다 1줄 (근로·사업·기타·일용)
+ *      cells      : 업로드 원본 한 줄을 칸 이름과 함께 전부 (개인정보 칸은 빈칸으로 두고)
+ *      secret_enc : 개인정보 칸(주민번호·주소·전화)만 모아 사이트 키로 암호화
+ *  - moonster_payroll_dict   : 분류 관리 (수집 단어 / 메모 키워드 / 수당 항목), 고친 사람·시각
+ *  - moonster_payroll_log    : 기록 (분류 고침, DB와 다른 엑셀 받기, 시트 마감 표시·되돌리기)
+ *  - moonster_payroll_gauth  : 회원별 구글 계정 연결 (갱신 토큰 암호화)
  */
 class Db
 {
-	public const TABLES = ['moonster_payroll_file', 'moonster_payroll_person'];
+	public const TABLES = ['moonster_payroll_file', 'moonster_payroll_person', 'moonster_payroll_dict', 'moonster_payroll_log', 'moonster_payroll_gauth'];
 
 	public static function tablesReady(): bool
 	{
@@ -25,7 +29,7 @@ class Db
 				return false;
 			}
 		}
-		return $db->isColumnExists('moonster_payroll_file', 'meta');
+		return $db->isColumnExists('moonster_payroll_file', 'meta') && $db->isColumnExists('moonster_payroll_person', 'cells') && $db->isColumnExists('moonster_payroll_person', 'secret_enc');
 	}
 
 	public static function createTables(): void
@@ -42,28 +46,104 @@ class Db
 		{
 			$db->addColumn('moonster_payroll_file', 'meta', 'bigtext');
 		}
-	}
-
-	public static function getFile(int $member_srl, string $bizno, string $attr): ?object
-	{
-		$out = executeQuery('moonster_payroll.getPayrollFile', ['member_srl' => $member_srl, 'bizno' => $bizno, 'attr_ym' => $attr]);
-		return ($out->toBool() && $out->data) ? (is_array($out->data) ? reset($out->data) : $out->data) : null;
+		if (!$db->isColumnExists('moonster_payroll_person', 'cells'))
+		{
+			$db->addColumn('moonster_payroll_person', 'cells', 'bigtext');
+		}
+		if (!$db->isColumnExists('moonster_payroll_person', 'secret_enc'))
+		{
+			$db->addColumn('moonster_payroll_person', 'secret_enc', 'text');
+		}
+		Dict::seed();
 	}
 
 	/**
-	 * 파일 하나 저장 (같은 회원·사업장·귀속월이 있으면 지우고 새로)
+	 * SELECT → 객체 배열
 	 */
-	public static function saveFile(int $member_srl, string $bizno, string $attr, string $company, string $filename, array $analysis): int
+	public static function all(string $sql, array $args = []): array
+	{
+		$stmt = RxDB::getInstance()->query($sql, $args);
+		if (!$stmt)
+		{
+			return [];
+		}
+		$rows = $stmt->fetchAll(\PDO::FETCH_OBJ);
+		$stmt->closeCursor();
+		return $rows ?: [];
+	}
+
+	public static function one(string $sql, array $args = []): ?object
+	{
+		$rows = self::all($sql, $args);
+		return $rows ? $rows[0] : null;
+	}
+
+	/**
+	 * INSERT·UPDATE·DELETE
+	 * @throws \Exception
+	 */
+	public static function exec(string $sql, array $args = []): void
+	{
+		$db = RxDB::getInstance();
+		$stmt = $db->query($sql, $args);
+		if (!$stmt)
+		{
+			throw new \Exception('DB 오류: ' . $db->getError()->getMessage());
+		}
+		$stmt->closeCursor();
+	}
+
+	protected static function _need(): void
 	{
 		if (!self::tablesReady())
 		{
-			throw new \Exception('DB 표가 없습니다. 관리자 페이지에서 이 모듈 [업데이트]를 눌러 주세요.');
+			throw new \Exception('DB 표가 준비되지 않았습니다. 관리자 페이지 › 설치된 모듈에서 이 모듈 [업데이트]를 눌러 주세요.');
 		}
+	}
+
+	public static function getFile(string $bizno, string $attr): ?object
+	{
+		if (!self::tablesReady())
+		{
+			return null;
+		}
+		return self::one('SELECT * FROM moonster_payroll_file WHERE bizno = ? AND attr_ym = ? ORDER BY regdate DESC', [$bizno, $attr]);
+	}
+
+	/**
+	 * 개인정보 칸 나누기: [보통 칸, 개인정보 칸]
+	 */
+	public static function splitSecret(array $cells): array
+	{
+		$plain = [];
+		$secret = [];
+		foreach ($cells as $k => $v)
+		{
+			if (Analyzer::isSecretHead((string)$k) && (string)$v !== '')
+			{
+				$secret[$k] = (string)$v;
+				$plain[$k] = '';
+			}
+			else
+			{
+				$plain[$k] = (string)$v;
+			}
+		}
+		return [$plain, $secret];
+	}
+
+	/**
+	 * 파일 하나 저장 (같은 사업장·귀속월이 있으면 누가 올렸든 지우고 새로)
+	 * @return int file_srl
+	 */
+	public static function saveFile(int $member_srl, string $bizno, string $attr, string $company, string $filename, array $analysis): int
+	{
+		self::_need();
 		$db = RxDB::getInstance();
 		$db->beginTransaction();
 		try
 		{
-			self::deleteFile($member_srl, $bizno, $attr);
+			self::deleteFile($bizno, $attr);
 			$file_srl = (int)getNextSequence();
 			$people = 0;
 			$pay = $ded = $net = 0;
@@ -74,57 +154,31 @@ class Db
 				foreach ($tab['people'] ?? [] as $p)
 				{
 					$rrn = preg_replace('/[^0-9]/', '', (string)($p['rrn_full'] ?? ''));
-					// 사람 한 줄 그대로 (주민번호는 따로 암호화 칸에)
+					[$plain, $secret] = self::splitSecret((array)($p['cells'] ?? []));
 					$items = $p;
-					unset($items['rrn_full'], $items['rrn']);
-					$out = executeQuery('moonster_payroll.insertPayrollPerson', [
-						'person_srl' => getNextSequence(),
-						'file_srl' => $file_srl,
-						'income_type' => (string)$type,
-						'row_no' => (int)($p['row'] ?? 0),
-						'emp_code' => (string)($p['code'] ?? ''),
-						'name' => (string)($p['name'] ?? ''),
-						'rrn_enc' => $rrn !== '' ? Security::encrypt($rrn) : '',
-						'rrn_mask' => (string)($p['rrn'] ?? ''),
-						'dept' => (string)($p['dept'] ?? ''),
-						'rank' => (string)($p['rank'] ?? ''),
-						'pay' => (int)($p['pay'] ?? 0),
-						'ded' => (int)($p['ded'] ?? 0),
-						'net' => (int)($p['net'] ?? 0),
-						'tax' => (int)($p['tax'] ?? 0),
-						'attr_raw' => (string)($p['attr'] ?? ''),
-						'paid_raw' => (string)($p['paid'] ?? ''),
-						'items' => json_encode($items, JSON_UNESCAPED_UNICODE),
+					unset($items['rrn_full'], $items['rrn'], $items['cells']);
+					self::exec('INSERT INTO moonster_payroll_person (person_srl, file_srl, income_type, row_no, emp_code, name, rrn_enc, rrn_mask, dept, `rank`, pay, ded, net, tax, attr_raw, paid_raw, items, cells, secret_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+						(int)getNextSequence(), $file_srl, (string)$type, (int)($p['row'] ?? 0),
+						mb_substr((string)($p['code'] ?? ''), 0, 40), mb_substr((string)($p['name'] ?? ''), 0, 100),
+						$rrn !== '' ? Security::encrypt($rrn) : '', (string)($p['rrn'] ?? ''),
+						mb_substr((string)($p['dept'] ?? ''), 0, 100), mb_substr((string)($p['rank'] ?? ''), 0, 100),
+						(int)($p['pay'] ?? 0), (int)($p['ded'] ?? 0), (int)($p['net'] ?? 0), (int)($p['tax'] ?? 0),
+						mb_substr((string)($p['attr'] ?? ''), 0, 20), mb_substr((string)($p['paid'] ?? ''), 0, 20),
+						json_encode($items, JSON_UNESCAPED_UNICODE),
+						json_encode($plain, JSON_UNESCAPED_UNICODE),
+						$secret ? Security::encrypt(json_encode($secret, JSON_UNESCAPED_UNICODE)) : '',
 					]);
-					if (!$out->toBool())
-					{
-						throw new \Exception('DB 저장 실패: ' . $out->getMessage());
-					}
 					$people++;
 					$pay += (int)($p['pay'] ?? 0);
 					$ded += (int)($p['ded'] ?? 0);
 					$net += (int)($p['net'] ?? 0);
 				}
 			}
-			$out = executeQuery('moonster_payroll.insertPayrollFile', [
-				'file_srl' => $file_srl,
-				'member_srl' => $member_srl,
-				'bizno' => $bizno,
-				'attr_ym' => $attr,
-				'company' => mb_substr($company, 0, 200),
-				'filename' => mb_substr($filename, 0, 250),
-				'tab_counts' => implode(',', $counts),
-				'meta' => json_encode(self::_meta($analysis), JSON_UNESCAPED_UNICODE),
-				'people' => $people,
-				'pay_total' => $pay,
-				'ded_total' => $ded,
-				'net_total' => $net,
-				'regdate' => date('YmdHis'),
+			self::exec('INSERT INTO moonster_payroll_file (file_srl, member_srl, bizno, attr_ym, company, filename, tab_counts, meta, people, pay_total, ded_total, net_total, regdate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+				$file_srl, $member_srl, $bizno, $attr, mb_substr($company, 0, 200), mb_substr($filename, 0, 250),
+				implode(',', $counts), json_encode(self::_meta($analysis), JSON_UNESCAPED_UNICODE),
+				$people, $pay, $ded, $net, date('YmdHis'),
 			]);
-			if (!$out->toBool())
-			{
-				throw new \Exception('DB 저장 실패: ' . $out->getMessage());
-			}
 			$db->commit();
 			return $file_srl;
 		}
@@ -148,110 +202,82 @@ class Db
 	}
 
 	/**
-	 * 귀속월 목록: [사업자번호 => ['filename','company','uploaded']]
+	 * 귀속월들의 저장 목록: [귀속월 => [사업자번호 => 파일 줄]]
 	 */
-	public static function listFiles(int $member_srl, string $attr): array
+	public static function filesByAttr(array $attrs): array
 	{
-		if (!self::tablesReady())
-		{
-			return [];
-		}
-		$out = executeQueryArray('moonster_payroll.getPayrollFilesByAttr', ['member_srl' => $member_srl, 'attr_ym' => $attr]);
 		$list = [];
-		foreach ($out->toBool() ? ($out->data ?: []) : [] as $f)
+		foreach ($attrs as $a)
 		{
-			$list[(string)$f->bizno] = ['filename' => (string)$f->filename, 'company' => (string)$f->company, 'uploaded' => strtotime((string)$f->regdate) ?: 0];
+			$list[$a] = [];
+		}
+		if (!$attrs || !self::tablesReady())
+		{
+			return $list;
+		}
+		$in = implode(',', array_fill(0, count($attrs), '?'));
+		foreach (self::all('SELECT file_srl, member_srl, bizno, attr_ym, company, filename, tab_counts, people, pay_total, regdate FROM moonster_payroll_file WHERE attr_ym IN (' . $in . ') ORDER BY regdate', array_values($attrs)) as $f)
+		{
+			$list[(string)$f->attr_ym][(string)$f->bizno] = $f;
 		}
 		return $list;
 	}
 
 	/**
-	 * DB 값으로 분석 결과 다시 만들기 (원본 엑셀 없이)
-	 *  - 지급월 점검은 신고월마다 달라서 여기서 $pay 로 다시 함
-	 *  - 주민번호는 풀어서 rrn_full 에 (화면용)
+	 * 사람별 줄 (cells 에 개인정보 칸을 풀어 다시 넣음, rrn_full = 주민번호 전체)
 	 */
-	public static function analysis(int $member_srl, string $bizno, string $attr, string $pay): ?array
+	public static function persons(int $file_srl): array
 	{
-		$f = self::getFile($member_srl, $bizno, $attr);
-		if (!$f)
-		{
-			return null;
-		}
-		$a = json_decode((string)$f->meta, true);
-		if (!is_array($a))
-		{
-			return null;
-		}
-		$out = executeQueryArray('moonster_payroll.getPayrollPersons', ['file_srl' => $f->file_srl]);
-		foreach ($out->toBool() ? ($out->data ?: []) : [] as $row)
+		$list = [];
+		foreach (self::all('SELECT * FROM moonster_payroll_person WHERE file_srl = ? ORDER BY income_type, row_no, person_srl', [$file_srl]) as $row)
 		{
 			$p = json_decode((string)$row->items, true) ?: [];
-			$p['rrn'] = (string)$row->rrn_mask;
-			$p['rrn_full'] = self::rrn((string)$row->rrn_enc);
-			$type = (string)$row->income_type;
-			if (!isset($a['tabs'][$type]))
+			$cells = json_decode((string)($row->cells ?? ''), true) ?: [];
+			if (!empty($row->secret_enc))
 			{
-				continue;
-			}
-			$a['tabs'][$type]['people'][] = $p;
-		}
-		// 지급월 점검 다시
-		foreach ($a['tabs'] as $type => &$tab)
-		{
-			if ($type === 'wage')
-			{
-				continue;
-			}
-			$bad = 0;
-			foreach ($tab['people'] as &$p)
-			{
-				$p['flags'] = array_values(array_filter($p['flags'] ?? [], function ($fl) { return strpos($fl['text'], '지급월 다름') !== 0; }));
-				if (($p['paid'] ?? '') !== '' && !Analyzer::sameMonth((string)$p['paid'], $pay))
+				$sec = json_decode((string)Security::decrypt((string)$row->secret_enc), true);
+				foreach (is_array($sec) ? $sec : [] as $k => $v)
 				{
-					$p['flags'][] = ['level' => 'warn', 'text' => '지급월 다름 (' . $p['paid'] . ')'];
-					$bad++;
+					$cells[$k] = $v;
 				}
 			}
-			unset($p);
-			$tab['warnings'] = array_values(array_filter($tab['warnings'] ?? [], function ($w) { return strpos($w['text'], '지급월이 고른 달과 다름') !== 0; }));
-			if ($bad)
-			{
-				$tab['warnings'][] = ['level' => 'warn', 'text' => "지급월이 고른 달과 다름 {$bad}명", 'scope' => 'people'];
-			}
+			$p['cells'] = $cells;
+			$p['type'] = (string)$row->income_type;
+			$p['name'] = (string)$row->name;
+			$p['rrn'] = (string)$row->rrn_mask;
+			$p['rrn_full'] = self::rrn((string)$row->rrn_enc);
+			$p['pay'] = (int)$row->pay;
+			$p['ded'] = (int)$row->ded;
+			$p['net'] = (int)$row->net;
+			$list[] = $p;
 		}
-		unset($tab);
-		return $a;
+		return $list;
 	}
 
 	/**
 	 * 귀속월 옮기기 (옮길 귀속월에 같은 사업장이 있으면 그것을 지움)
 	 */
-	public static function moveFile(int $member_srl, string $bizno, string $from, string $to): void
+	public static function moveFile(string $bizno, string $from, string $to): void
 	{
-		$f = self::getFile($member_srl, $bizno, $from);
+		$f = self::getFile($bizno, $from);
 		if (!$f)
 		{
 			throw new \Exception('저장된 자료를 찾지 못했습니다.');
 		}
-		self::deleteFile($member_srl, $bizno, $to);
-		$out = executeQuery('moonster_payroll.updatePayrollFileAttr', ['file_srl' => $f->file_srl, 'attr_ym' => $to, 'regdate' => date('YmdHis')]);
-		if (!$out->toBool())
-		{
-			throw new \Exception('귀속월을 바꾸지 못했습니다: ' . $out->getMessage());
-		}
+		self::deleteFile($bizno, $to);
+		self::exec('UPDATE moonster_payroll_file SET attr_ym = ?, regdate = ? WHERE file_srl = ?', [$to, date('YmdHis'), (int)$f->file_srl]);
 	}
 
-	public static function deleteFile(int $member_srl, string $bizno, string $attr): void
+	public static function deleteFile(string $bizno, string $attr): void
 	{
 		if (!self::tablesReady())
 		{
 			return;
 		}
-		$f = self::getFile($member_srl, $bizno, $attr);
-		if ($f)
+		foreach (self::all('SELECT file_srl FROM moonster_payroll_file WHERE bizno = ? AND attr_ym = ?', [$bizno, $attr]) as $f)
 		{
-			executeQuery('moonster_payroll.deletePayrollPersons', ['file_srl' => $f->file_srl]);
-			executeQuery('moonster_payroll.deletePayrollFile', ['file_srl' => $f->file_srl]);
+			self::exec('DELETE FROM moonster_payroll_person WHERE file_srl = ?', [(int)$f->file_srl]);
+			self::exec('DELETE FROM moonster_payroll_file WHERE file_srl = ?', [(int)$f->file_srl]);
 		}
 	}
 
@@ -260,6 +286,51 @@ class Db
 	 */
 	public static function rrn(string $enc): string
 	{
-		return $enc !== '' ? (string)Security::decrypt($enc) : '';
+		if ($enc === '')
+		{
+			return '';
+		}
+		$v = Security::decrypt($enc);
+		return is_string($v) ? $v : '';
+	}
+
+	/**
+	 * 기록 남기기
+	 */
+	public static function log(string $action, string $bizno, array $detail): void
+	{
+		$me = \Context::get('logged_info');
+		try
+		{
+			self::exec('INSERT INTO moonster_payroll_log (log_srl, member_srl, nick, action, bizno, detail, regdate) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+				(int)getNextSequence(), (int)($me->member_srl ?? 0), mb_substr((string)($me->nick_name ?? ''), 0, 80),
+				$action, substr($bizno, 0, 10), json_encode($detail, JSON_UNESCAPED_UNICODE), date('YmdHis'),
+			]);
+		}
+		catch (\Exception $e)
+		{
+			// 기록 실패로 작업을 막지 않음
+		}
+	}
+
+	public static function logs(string $action = '', string $bizno = '', int $limit = 50): array
+	{
+		if (!self::tablesReady())
+		{
+			return [];
+		}
+		$where = [];
+		$args = [];
+		if ($action !== '')
+		{
+			$where[] = 'action = ?';
+			$args[] = $action;
+		}
+		if ($bizno !== '')
+		{
+			$where[] = 'bizno = ?';
+			$args[] = $bizno;
+		}
+		return self::all('SELECT * FROM moonster_payroll_log' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY log_srl DESC LIMIT ' . max(1, $limit), $args);
 	}
 }

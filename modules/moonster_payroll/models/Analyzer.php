@@ -14,11 +14,33 @@ class Analyzer
 	 * 탭 종류 => [화면 이름, 시트 이름 후보, 머리글 기준 글자]
 	 */
 	public const TABS = [
-		'wage' => ['label' => '근로소득', 'names' => ['근로소득', '근로'], 'key' => '사원명'],
+		'wage' => ['label' => '근로소득', 'names' => ['근로소득'], 'key' => '사원명'],
 		'biz' => ['label' => '사업소득', 'names' => ['사업소득'], 'key' => '소득자명'],
 		'etc' => ['label' => '기타소득', 'names' => ['기타소득'], 'key' => '소득자명'],
-		'daily' => ['label' => '일용직', 'names' => ['일용직(일괄)', '일용직', '일용'], 'key' => '사원명'],
+		'daily' => ['label' => '일용소득', 'names' => ['일용직(일괄)', '일용직', '일용'], 'key' => '사원명'],
 	];
+
+	/**
+	 * 이 글자가 들어간 시트는 소득 탭으로 보지 않음 (팀스 일용 파일의 '근로내용확인신고서' 탭 등)
+	 */
+	public const SKIP_SHEETS = ['근로내용확인', '신고서'];
+
+	/**
+	 * 개인정보 칸 (머리글에 이 글자가 있으면 DB 에 암호화해 저장)
+	 */
+	public const SECRET_HEADS = ['주민', '주소', '전화', '휴대'];
+
+	public static function isSecretHead(string $head): bool
+	{
+		foreach (self::SECRET_HEADS as $w)
+		{
+			if (mb_strpos($head, $w) !== false)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 
 	/**
 	 * 파일명 "사업자번호_업체명.xlsx" => ['bizno' => '7141101569', 'company' => '피자마루 지축점']
@@ -148,6 +170,16 @@ class Analyzer
 
 	protected static function _findSheet(array $names, array $candidates): ?string
 	{
+		$names = array_values(array_filter($names, function ($n) {
+			foreach (self::SKIP_SHEETS as $w)
+			{
+				if (mb_strpos(self::normHead((string)$n), $w) !== false)
+				{
+					return false;
+				}
+			}
+			return true;
+		}));
 		foreach ($candidates as $cand)
 		{
 			foreach ($names as $name)
@@ -287,10 +319,6 @@ class Analyzer
 		$c_lit = self::_col($map, ['지방소득세']);
 		$tab['code_col'] = $c_code;
 		$tab['header_row'] = $hr;
-		if (!$c_code)
-		{
-			$tab['warnings'][] = ['level' => 'danger', 'text' => "'사원코드' 열을 찾지 못했습니다."];
-		}
 		if (!$c_pay || !$c_net)
 		{
 			$tab['warnings'][] = ['level' => 'danger', 'text' => "'지급액계'·'차인지급액' 열을 찾지 못했습니다."];
@@ -300,15 +328,24 @@ class Analyzer
 		$first_pay_col = max($c_code, $c_name, $c_dept, $c_rank) + 1;
 		$heads = self::_headNames($rows, $has_sub ? [$hr, $sub] : [$hr]);
 		$pay_cols = [];
+		// 이름 없는 칸('-' 또는 빈 머리글)은 항목으로 보지 않음
 		for ($c = $first_pay_col; $c_pay && $c < $c_pay; $c++)
 		{
-			$pay_cols[$c] = $heads[$c] ?? self::colName($c);
+			if (isset($heads[$c]))
+			{
+				$pay_cols[$c] = $heads[$c];
+			}
 		}
 		$ded_cols = [];
 		for ($c = $c_pay + 1; $c_pay && $c_ded && $c < $c_ded; $c++)
 		{
-			$ded_cols[$c] = $heads[$c] ?? self::colName($c);
+			if (isset($heads[$c]))
+			{
+				$ded_cols[$c] = $heads[$c];
+			}
 		}
+		$cell_cols = self::_cellCols($heads);
+		$tab['heads'] = array_values($cell_cols);
 		$tab['pay_heads'] = array_values($pay_cols);
 		$tab['ded_heads'] = array_values($ded_cols);
 
@@ -351,6 +388,7 @@ class Analyzer
 				'tax' => self::num($cells[$c_it] ?? 0) + self::num($cells[$c_lit] ?? 0),
 				'pay_items' => self::_items($cells, $pay_cols),
 				'ded_items' => self::_items($cells, $ded_cols),
+				'cells' => self::_cells($cells, $cell_cols),
 				'flags' => [],
 			];
 
@@ -470,6 +508,40 @@ class Analyzer
 	}
 
 	/**
+	 * 원본 한 줄 저장용 칸 목록 [열번호 => 칸 이름] (같은 이름이 또 나오면 '이름#2')
+	 */
+	protected static function _cellCols(array $heads): array
+	{
+		$cols = [];
+		$seen = [];
+		ksort($heads);
+		foreach ($heads as $c => $name)
+		{
+			$name = trim((string)$name);
+			if ($name === '' || $name === '-')
+			{
+				continue;
+			}
+			$seen[$name] = ($seen[$name] ?? 0) + 1;
+			$cols[$c] = $seen[$name] > 1 ? $name . '#' . $seen[$name] : $name;
+		}
+		return $cols;
+	}
+
+	/**
+	 * 원본 한 줄: [칸 이름 => 글자 그대로] (빈 칸도 넣음 → 양식으로 옮길 때 칸이 빠지지 않게)
+	 */
+	protected static function _cells(array $cells, array $cols): array
+	{
+		$out = [];
+		foreach ($cols as $c => $name)
+		{
+			$out[$name] = trim((string)($cells[$c] ?? ''));
+		}
+		return $out;
+	}
+
+	/**
 	 * [열번호 => 이름] 에서 [[이름, 값], ...] (0원 포함, 순서 유지)
 	 */
 	protected static function _items(array $cells, array $cols): array
@@ -526,6 +598,9 @@ class Analyzer
 			$ded_cols = array_filter([self::_col($map, ['소득세']), self::_col($map, ['지방소득세'])]);
 		}
 		$heads = self::_headNames($rows, [$hr]);
+		$cell_cols = self::_cellCols($heads);
+		$tab['heads'] = array_values($cell_cols);
+		$tab['header_row'] = $hr;
 		$ded_named = [];
 		foreach ($ded_cols as $c)
 		{
@@ -563,6 +638,7 @@ class Analyzer
 				'attr' => $c_attr ? trim($cells[$c_attr] ?? '') : '',
 				'paid' => $c_paid ? trim($cells[$c_paid] ?? '') : '',
 				'ded_items' => self::_items($cells, $ded_named),
+				'cells' => self::_cells($cells, $cell_cols),
 				'flags' => [],
 			];
 			if (strlen(preg_replace('/[^0-9]/', '', $rrn)) !== 13)
@@ -598,6 +674,45 @@ class Analyzer
 		{
 			$tab['warnings'][] = ['level' => 'warn', 'text' => "지급월이 고른 달과 다름 {$bad_paid}명", 'scope' => 'people'];
 		}
+	}
+
+	/**
+	 * 양식(빈 서식) 칸 배치: ['sheet','header_rows','start'(첫 자료 행),'cols'=>[열 => 칸 이름]]
+	 */
+	public static function layout(string $path, string $type): ?array
+	{
+		$sheets = Xlsx::read($path);
+		$def = self::TABS[$type] ?? null;
+		if (!$def)
+		{
+			return null;
+		}
+		$name = self::_findSheet(array_keys($sheets), $def['names']);
+		if ($name === null)
+		{
+			return null;
+		}
+		$rows = $sheets[$name];
+		$hr = self::_headerRow($rows, $def['key']);
+		if (!$hr)
+		{
+			return null;
+		}
+		$hrs = [$hr];
+		if ($type === 'wage')
+		{
+			foreach ($rows[$hr + 1] ?? [] as $v)
+			{
+				if (in_array(self::normHead($v), ['기본급', '지급액계', '국민연금'], true))
+				{
+					$hrs[] = $hr + 1;
+					break;
+				}
+			}
+		}
+		$cols = self::_cellCols(self::_headNames($rows, $hrs));
+		$last = max(array_keys($rows) ?: [0]);
+		return ['sheet' => $name, 'header_rows' => $hrs, 'start' => max($hrs) + 1, 'cols' => $cols, 'last_row' => $last];
 	}
 
 	public static function sameMonth(string $value, string $ym): bool

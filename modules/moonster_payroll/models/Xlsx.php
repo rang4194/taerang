@@ -107,13 +107,13 @@ class Xlsx
 	 *
 	 * @throws \Exception
 	 */
-	public static function patch(string $src, string $dest, string $sheet_name, array $cells, array $remove_rows = []): void
+	public static function patch(string $src, string $dest, string $sheet_name, array $cells, array $remove_rows = [], int $truncate_from = 0): void
 	{
 		if (!copy($src, $dest))
 		{
 			throw new \Exception('결과 파일을 만들 수 없습니다.');
 		}
-		if (!$cells && !$remove_rows)
+		if (!$cells && !$remove_rows && $truncate_from <= 0)
 		{
 			return;
 		}
@@ -147,6 +147,19 @@ class Xlsx
 				}
 			}
 
+			// $truncate_from 행부터 아래를 모두 뺌 (빈 행 포함)
+			if ($truncate_from > 0)
+			{
+				foreach (array_keys($rows) as $rn)
+				{
+					if ($rn >= $truncate_from)
+					{
+						$remove_rows[] = $rn;
+					}
+				}
+				$remove_rows = array_values(array_unique($remove_rows));
+			}
+
 			foreach ($cells as $ref => $value)
 			{
 				[$col, $r] = self::parseRef($ref);
@@ -167,7 +180,7 @@ class Xlsx
 					$rows[$r] = $row;
 					ksort($rows);
 				}
-				self::_setCell($doc, $rows[$r], $col, $r, (string)$value);
+				self::_setCell($doc, $rows[$r], $col, $r, is_int($value) || is_float($value) ? $value : (string)$value);
 			}
 
 			if ($remove_rows)
@@ -272,7 +285,7 @@ class Xlsx
 	/**
 	 * 행 안에서 열 순서를 지켜 셀을 찾거나 만들고, 문자열(inlineStr)로 값을 넣는다. 서식(s)은 유지.
 	 */
-	protected static function _setCell(\DOMDocument $doc, \DOMElement $row, int $col, int $r, string $value): void
+	protected static function _setCell(\DOMDocument $doc, \DOMElement $row, int $col, int $r, $value): void
 	{
 		$ref = self::colLetter($col) . $r;
 		$cell = null;
@@ -308,6 +321,15 @@ class Xlsx
 		if ($value === '')
 		{
 			$cell->removeAttribute('t');
+			return;
+		}
+		// 숫자는 숫자 칸으로 (금액 합계가 엑셀에서 바로 되게)
+		if (is_int($value) || is_float($value))
+		{
+			$cell->removeAttribute('t');
+			$v = $doc->createElementNS(self::NS_MAIN, 'v');
+			$v->appendChild($doc->createTextNode((string)$value));
+			$cell->appendChild($v);
 			return;
 		}
 		$cell->setAttribute('t', 'inlineStr');

@@ -17,4 +17,6 @@
 	<column name="attr_raw" type="varchar" size="20" />
 	<column name="paid_raw" type="varchar" size="20" />
 	<column name="items" type="bigtext" />
+	<column name="cells" type="bigtext" />
+	<column name="secret_enc" type="text" />
 </table>

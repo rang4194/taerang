@@ -156,6 +156,267 @@ class Sheet
 	}
 
 	/**
+	 * 지급월 → 두 귀속월 [전달 귀속, 그 달 귀속] (YYYYMM)
+	 */
+	public static function attrsForPay(string $ym_pay): array
+	{
+		$y = (int)substr($ym_pay, 0, 4);
+		$m = (int)substr($ym_pay, 4, 2);
+		$prev = self::shiftMonth($y, $m, -1);
+		return [sprintf('%04d%02d', $prev[0], $prev[1]), $ym_pay];
+	}
+
+	/**
+	 * 지급월(YYYYMM) 기준 사업장 목록 (사업장 현황·업로드·상세 공용)
+	 *  - 블록 두 개: (전달 귀속, 이 달 지급) / (이 달 귀속, 이 달 지급)
+	 *  - 당/익월(G) 이 당월이면 이 달 귀속, 익월이면 전달 귀속이 기본 귀속월. 다른 블록에도 글자가 있으면 같이 보여 줌
+	 *  - 두 블록 수집 칸이 모두 비면 목록에서 뺌 (hidden 으로 셈)
+	 *  - N월 메모 = 이 지급월 블록 오른쪽 '메모' 칸, 신고팀 메모 = 업체메모(S)
+	 *
+	 * @return array ['rows','attrs','labels','fetched','hash','stale','hidden','total','tab']
+	 * @throws \Exception
+	 */
+	public function payTargets(string $ym_pay, bool $refresh = false, bool $allow_stale = false): array
+	{
+		$y = (int)substr($ym_pay, 0, 4);
+		$m = (int)substr($ym_pay, 4, 2);
+		[$a_prev, $a_cur] = self::attrsForPay($ym_pay);
+		$this->config->sheet_tab_resolved = Config::tabFor($this->config, $ym_pay);
+		$data = $this->values($refresh, $allow_stale);
+		$values = $data['values'];
+		$head = $this->_header($values);
+
+		$want = [
+			$a_prev => [[(int)substr($a_prev, 0, 4), (int)substr($a_prev, 4)], [$y, $m]],
+			$a_cur => [[$y, $m], [$y, $m]],
+		];
+		$blocks = [];
+		foreach ($want as $attr => [$at, $pt])
+		{
+			$b = $this->_findBlock($head, $at, $pt);
+			$b['start'] = $this->_blockStart($head, $at, $pt);
+			$b['label'] = $at[1] . '월귀속 ' . $pt[1] . '월지급';
+			$blocks[$attr] = $b;
+		}
+		if (!$blocks[$a_prev]['found'] && !$blocks[$a_cur]['found'])
+		{
+			throw new \Exception('시트(탭 ' . $this->config->sheet_tab_resolved . ')에서 ' . $blocks[$a_prev]['label'] . ' / ' . $blocks[$a_cur]['label'] . ' 블록을 찾지 못했습니다.');
+		}
+		// 이 지급월 메모 칸: 이 달 귀속 블록 시작 오른쪽에서 처음 나오는 '메모'
+		$c_mmemo = -1;
+		$c_pass = -1;
+		$start = max($blocks[$a_cur]['start'], $blocks[$a_prev]['start']);
+		if ($start >= 0)
+		{
+			$br = -1;
+			foreach ($head['rows'] as $r => $cells)
+			{
+				if (mb_strpos((string)($cells[$start] ?? ''), '귀속') !== false)
+				{
+					$br = $r;
+					break;
+				}
+			}
+			for ($c = $start + 1; $br >= 0 && $c < $head['width']; $c++)
+			{
+				$bn = (string)($head['rows'][$br][$c] ?? '');
+				if (mb_strpos($bn, '귀속') !== false && !preg_match('/(^|[^0-9])' . $m . '월지급$/u', $bn))
+				{
+					break; // 다음 지급월 블록
+				}
+				$v = '';
+				foreach ($head['order'] as $r)
+				{
+					$x = (string)($head['rows'][$r][$c] ?? '');
+					if ($r >= $br && $x !== '' && mb_strpos($x, '귀속') === false)
+					{
+						$v = $x;
+					}
+				}
+				if ($v === '전달' && $c_pass < 0)
+				{
+					$c_pass = $c;
+				}
+				if ($v === '메모')
+				{
+					$c_mmemo = $c;
+					break;
+				}
+			}
+		}
+
+		$c_bizno = $this->_fixedCol($head, ['사업자등록번호', '사업자번호']);
+		$c_plain = $this->_fixedColAfter($head, ['사업자번호'], $c_bizno);
+		$c_name = $this->_fixedCol($head, ['사업자명', '상호', '업체명']);
+		$c_ceo = $this->_fixedCol($head, ['대표명', '대표자', '대표']);
+		$c_state = $this->_fixedCol($head, ['고객상태']);
+		$c_ob = $this->_fixedCol($head, ['원천의무']);
+		$c_when = $this->_fixedCol($head, ['당/익월', '당익월']);
+		$c_memo_n = $this->_fixedCol($head, ['업체메모(N)']);
+		$c_memo_s = $this->_fixedCol($head, ['업체메모(S)', '업체메모']);
+		if ($c_bizno < 0)
+		{
+			throw new \Exception("시트에서 '사업자등록번호' 열을 찾지 못했습니다.");
+		}
+		$get = function (array $row, int $c): string { return $c >= 0 ? trim((string)($row[$c] ?? '')) : ''; };
+
+		$rows = [];
+		$hidden = 0;
+		$total = 0;
+		foreach ($values as $i => $row)
+		{
+			if ($i < $head['data_start'])
+			{
+				continue;
+			}
+			$bizno = preg_replace('/[^0-9]/', '', $get($row, $c_bizno));
+			if ($bizno === '')
+			{
+				$bizno = preg_replace('/[^0-9]/', '', $get($row, $c_plain));
+			}
+			if ($bizno === '')
+			{
+				continue;
+			}
+			$total++;
+			$when = $get($row, $c_when);
+			$item = [
+				'sheet_row' => $i + 1,
+				'bizno' => $bizno,
+				'company' => $get($row, $c_name),
+				'ceo' => $get($row, $c_ceo),
+				'state' => $get($row, $c_state),
+				'ob' => $get($row, $c_ob),
+				'when' => $when === '익월' ? '익월' : '당월',
+				'base_attr' => $when === '익월' ? $a_prev : $a_cur,
+				'memo_n' => $get($row, $c_memo_n),
+				'memo_s' => $get($row, $c_memo_s),
+				'mmemo' => $get($row, $c_mmemo),
+				'pass' => $get($row, $c_pass),
+				'cells' => [],
+			];
+			foreach ($blocks as $attr => $b)
+			{
+				if (!$b['found'])
+				{
+					continue;
+				}
+				$collect = $get($row, $b['cols']['수집']);
+				if ($collect === '')
+				{
+					continue;
+				}
+				$kinds = [];
+				foreach ($b['cols'] as $label => $c)
+				{
+					$v = $label === '수집' ? '' : $get($row, $c);
+					if ($v !== '' && $v !== '0' && $v !== '-')
+					{
+						$kinds[$label] = $v;
+					}
+				}
+				$item['cells'][$attr] = ['attr' => $attr, 'word' => $collect, 'col' => Xlsx::colLetter($b['cols']['수집'] + 1), 'kinds' => $kinds];
+			}
+			if (!$item['cells'])
+			{
+				$hidden++;
+				continue;
+			}
+			ksort($item['cells']);
+			$rows[] = $item;
+		}
+		return [
+			'rows' => $rows, 'attrs' => [$a_prev, $a_cur],
+			'labels' => [$a_prev => $blocks[$a_prev]['label'], $a_cur => $blocks[$a_cur]['label']],
+			'found' => [$a_prev => $blocks[$a_prev]['found'], $a_cur => $blocks[$a_cur]['found']],
+			'mmemo_found' => $c_mmemo >= 0,
+			'fetched' => $data['fetched'], 'hash' => $data['hash'] ?? '', 'stale' => !empty($data['stale']),
+			'hidden' => $hidden, 'total' => $total, 'tab' => $this->config->sheet_tab_resolved,
+		];
+	}
+
+	/**
+	 * 블록 이름 칸(병합 첫 칸)의 열 번호, 없으면 -1
+	 */
+	protected function _blockStart(array $head, array $attr, array $pay): int
+	{
+		$name = $attr[1] . '월귀속' . $pay[1] . '월지급';
+		foreach ($head['rows'] as $cells)
+		{
+			foreach ($cells as $c => $v)
+			{
+				if ($v === $name || preg_match('/^(' . $attr[0] . '년?)?' . $attr[1] . '월귀속(' . $pay[0] . '년?)?' . $pay[1] . '월지급$/u', $v))
+				{
+					return $c;
+				}
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * 같은 이름 칸이 여럿일 때 $after 열 다음에 나오는 것 (사업자등록번호 뒤 '사업자번호' = 하이픈 없는 번호)
+	 */
+	protected function _fixedColAfter(array $head, array $names, int $after): int
+	{
+		foreach ($head['rows'] as $cells)
+		{
+			foreach ($cells as $c => $v)
+			{
+				if ($c > $after && in_array($v, $names, true))
+				{
+					return $c;
+				}
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * 한 칸 쓰기 (회원 본인 구글 계정 액세스 토큰으로)
+	 * @throws \Exception
+	 */
+	public static function writeCell(string $sheet_id, string $tab, string $a1, string $value, string $token): void
+	{
+		$range = "'" . str_replace("'", "''", $tab) . "'!" . $a1;
+		$url = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode($sheet_id) . '/values/' . rawurlencode($range) . '?valueInputOption=RAW';
+		$res = self::_http('PUT', $url, json_encode(['range' => $range, 'majorDimension' => 'ROWS', 'values' => [[$value]]], JSON_UNESCAPED_UNICODE), ['Authorization: Bearer ' . $token, 'Content-Type: application/json']);
+		if ($res['status'] !== 200)
+		{
+			$msg = json_decode($res['body'], true)['error']['message'] ?? ('HTTP ' . $res['status']);
+			throw new \Exception('시트에 쓰지 못했습니다: ' . $msg . ($res['status'] === 403 ? ' (연결한 구글 계정에 이 시트 편집 권한이 있는지 확인)' : ''));
+		}
+	}
+
+	/**
+	 * 한 칸 읽기 (서비스 계정, 캐시 없이)
+	 * @throws \Exception
+	 */
+	public function readCell(string $tab, string $a1): string
+	{
+		$token = $this->_accessToken();
+		$range = "'" . str_replace("'", "''", $tab) . "'!" . $a1;
+		$url = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode((string)$this->config->sheet_id) . '/values/' . rawurlencode($range) . '?valueRenderOption=FORMATTED_VALUE';
+		$res = self::_http('GET', $url, null, ['Authorization: Bearer ' . $token]);
+		if ($res['status'] !== 200)
+		{
+			throw new \Exception('시트 칸을 읽지 못했습니다 (HTTP ' . $res['status'] . ')');
+		}
+		return trim((string)(json_decode($res['body'], true)['values'][0][0] ?? ''));
+	}
+
+	/**
+	 * 시트 보관본 지우기 (마감 표시 뒤 새로 읽게)
+	 */
+	public static function clearCache(): void
+	{
+		foreach (glob(self::cacheDir() . 'sheet_*.json') ?: [] as $f)
+		{
+			@unlink($f);
+		}
+	}
+
+	/**
 	 * 신고월 → 두 블록 [귀속, 지급] (시트 없이도 업로드 화면에 씀)
 	 */
 	public static function blocksFor(string $ym_report): array
@@ -433,7 +694,7 @@ class Sheet
 		return is_readable($path) ? $path : '';
 	}
 
-	protected static function _http(string $method, string $url, ?string $body, array $headers): array
+	public static function _http(string $method, string $url, ?string $body, array $headers): array
 	{
 		if (!function_exists('curl_init'))
 		{
