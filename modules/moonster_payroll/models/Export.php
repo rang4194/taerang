@@ -109,10 +109,11 @@ class Export
 				if ($type === 'biz')
 				{
 					$date = self::bizDate((string)$attr, $pay, $day_prev, $day_cur);
+					// 귀속년월은 저장한 귀속월로 늘 덮음 (합산 줄 구분) · 지급일은 파일에 있으면 그대로
 					foreach (['귀속년월' => (string)$attr, '지급년월일' => $date, '영수일자' => $date] as $h => $fill)
 					{
 						$name = $tpl_norm[$h] ?? null;
-						if ($name !== null && trim($out[$name] ?? '') === '')
+						if ($name !== null && ($h === '귀속년월' || trim($out[$name] ?? '') === ''))
 						{
 							$out[$name] = $fill;
 						}
@@ -120,10 +121,11 @@ class Export
 				}
 				elseif ($type === 'daily')
 				{
+					// 귀속월은 줄마다 저장한 귀속월, 지급월은 화면 지급월로 늘 덮음
 					foreach (['귀속월' => (string)$attr, '지급월' => $pay] as $h => $fill)
 					{
 						$name = $tpl_norm[$h] ?? null;
-						if ($name !== null && trim($out[$name] ?? '') === '')
+						if ($name !== null)
 						{
 							$out[$name] = $fill;
 						}
@@ -132,7 +134,7 @@ class Export
 				elseif ($type === 'etc')
 				{
 					$name = $tpl_norm['귀속년월'] ?? null;
-					if ($name !== null && trim($out[$name] ?? '') === '')
+					if ($name !== null)
 					{
 						$out[$name] = (string)$attr;
 					}

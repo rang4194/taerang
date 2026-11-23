@@ -14,6 +14,9 @@ use Rhymix\Framework\Security;
  *  - keep_hours : 올린 파일·결과를 마지막 작업 후 몇 시간 뒤 지울지 (KEEP_CHOICES 중, 기본 24)
  *  - use_signup : Y 면 이 모듈 로그인 화면에 '회원가입' 링크 (사이트 회원가입이 켜져 있을 때만)
  *  - manager_groups : 이 그룹 회원은 매니저(모든 급여 변환 페이지 사용). 최고관리자·페이지 '관리' 권한은 그대로 허용
+ *  - admin_groups : 이 그룹 회원은 관리자(시트 마감 표시, 구글 계정 연결 현황, 설정). 최고관리자는 늘 관리자
+ *  - oauth_client_id / oauth_secret_enc : 구글 OAuth 클라이언트 (회원 본인 구글 계정으로 시트에 마감 표시)
+ *  - biz_day_prev / biz_day_cur : 사업소득 지급일 (파일에 날짜가 없을 때, 전달 귀속분 / 그 달 귀속분)
  * 키 내용은 화면에 다시 보여 주지 않는다 (바꾸기·지우기만).
  */
 class Config
@@ -32,6 +35,14 @@ class Config
 		$config->manager_groups = array_values(array_unique(array_filter(array_map('intval', (array)($config->manager_groups ?? [])))));
 		$config->keep_hours = in_array((int)($config->keep_hours ?? 0), self::KEEP_CHOICES, true) ? (int)$config->keep_hours : 24;
 		$config->use_signup = ($config->use_signup ?? 'N') === 'Y' ? 'Y' : 'N';
+		// 관리자 그룹: 시트 마감 표시·구글 계정 연결 현황·설정 (최고관리자는 늘)
+		$config->admin_groups = array_values(array_unique(array_filter(array_map('intval', (array)($config->admin_groups ?? [])))));
+		// 구글 OAuth 클라이언트 (회원 본인 계정으로 시트 고치기)
+		$config->oauth_client_id = trim((string)($config->oauth_client_id ?? ''));
+		$config->oauth_secret_enc = (string)($config->oauth_secret_enc ?? '');
+		// 사업소득 지급일 규칙 (파일에 날짜가 없을 때): 전달 귀속분 / 그 달 귀속분
+		$config->biz_day_prev = max(1, min(31, (int)($config->biz_day_prev ?? 5) ?: 5));
+		$config->biz_day_cur = max(1, min(31, (int)($config->biz_day_cur ?? 25) ?: 25));
 		return $config;
 	}
 

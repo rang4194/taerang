@@ -3,13 +3,14 @@
 namespace Rhymix\Modules\Moonster_Payroll\Models;
 
 /**
- * 변환에 쓸 양식 원본 (소득구분마다 xlsx 1개, 영구 보관 · 자동 삭제 안 함)
+ * 설정 › 기본에서 바꿔 올린 양식 (소득구분마다 xlsx 1개, 영구 보관 · 자동 삭제 안 함)
+ * 올린 것이 없으면 모듈에 들어 있는 빈 양식(tpl/*.xlsx)을 씀 (Export::templatePath)
  *   files/moonster_payroll/templates/{wage|biz|daily|etc}.xlsx + templates.json
  *   (상위 폴더에 웹 접근 막음 .htaccess 가 있음. 작업 정리(cleanup)는 m* 폴더만 지움)
  */
 class Template
 {
-	public const TYPES = ['wage' => '근로소득', 'biz' => '사업소득', 'daily' => '일용직', 'etc' => '기타소득'];
+	public const TYPES = ['wage' => '근로소득', 'biz' => '사업소득', 'daily' => '일용소득', 'etc' => '기타소득'];
 
 	public static function dir(): string
 	{

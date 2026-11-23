@@ -34,6 +34,31 @@ class Base extends ModuleObject
 	}
 
 	/**
+	 * 관리자 판정: 최고관리자 또는 설정 › 권한의 관리자 그룹 (시트 마감 표시, 구글 계정 연결 현황, 설정)
+	 */
+	public static function isAdminUser(): bool
+	{
+		$logged_info = \Context::get('logged_info');
+		if (!$logged_info || !$logged_info->member_srl)
+		{
+			return false;
+		}
+		if ($logged_info->is_admin === 'Y')
+		{
+			return true;
+		}
+		$mine = (array)($logged_info->group_list ?? []);
+		foreach (\Rhymix\Modules\Moonster_Payroll\Models\Config::get()->admin_groups as $g)
+		{
+			if (isset($mine[$g]))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * 매니저 판정 (이 모듈 설정이 사이트 메뉴·모듈 권한보다 우선)
 	 *  - 최고관리자: 항상
 	 *  - 매니저 그룹을 골라 두었으면: 그 그룹 회원만 (페이지 '관리'·'접근' 권한과 상관없음)

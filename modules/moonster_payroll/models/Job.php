@@ -89,37 +89,7 @@ class Job
 				$job->state = array_merge($job->state, $data);
 			}
 		}
-		$job->_migrate();
 		return $job;
-	}
-
-	/**
-	 * 0.3.x 이하: 키가 '사업자번호-귀속월' → 사업자번호로 (같은 사업장이 둘이면 나중에 올린 것)
-	 */
-	protected function _migrate(): void
-	{
-		$changed = false;
-		foreach ($this->state['businesses'] as $key => $b)
-		{
-			if (strpos((string)$key, '-') === false)
-			{
-				continue;
-			}
-			$new = self::key($b['bizno']);
-			$old_path = $this->srcPath((string)$key);
-			unset($this->state['businesses'][$key]);
-			$cur = $this->state['businesses'][$new] ?? null;
-			if ($cur && ($cur['uploaded'] ?? 0) >= ($b['uploaded'] ?? 0))
-			{
-				@unlink($old_path);
-				continue;
-			}
-			@rename($old_path, $this->srcPath($new));
-			$b['key'] = $new;
-			$b['attrs'] = $b['attrs'] ?? [$b['attr']];
-			$this->state['businesses'][$new] = $b;
-			$changed = true;
-		}
 	}
 
 	protected static function _emptyState(): array
@@ -130,11 +100,6 @@ class Job
 			'pending' => [],
 			'updated' => 0,
 		];
-	}
-
-	public function exists(): bool
-	{
-		return !empty($this->state['businesses']);
 	}
 
 	public function dir(string $sub = ''): string
@@ -242,164 +207,23 @@ class Job
 		return $a !== '' ? $k . '_' . $a : $k;
 	}
 
-	/*
-	 * ── 귀속월 보관 (DB) ──
-	 * 올린 엑셀은 읽어서 값만 DB 에 '회원 × 사업장 × 귀속월' 로 저장하고 원본은 바로 지운다 (models/Db.php).
-	 * 같은 사업장·같은 귀속월이면 새 값으로 바꾸고, 귀속월이 다르면 따로 둔다.
-	 * 신고월 작업(state.json 의 businesses)은 DB 에서 그 신고월 귀속월 자료를 가져다 쓴다 (키 = 사업자번호_귀속월).
-	 */
-
-	/**
-	 * 귀속월 목록 (DB): [사업자번호 => ['filename','company','uploaded']]
-	 */
-	public function storeIndex(string $attr): array
-	{
-		return Db::listFiles($this->member_srl, $attr);
-	}
-
 	/**
 	 * 올린 파일 읽어 DB 저장 → 원본(임시 파일) 바로 지움
+	 * @return array 분석 결과 (처음 본 수당 찾기에 씀)
 	 */
-	public function storePut(string $tmp_path, string $orig_name, string $bizno, string $company, string $attr): void
+	public function storePut(string $tmp_path, string $orig_name, string $bizno, string $company, string $attr): array
 	{
 		$bizno = self::key($bizno);
 		try
 		{
-			Db::saveFile($this->member_srl, $bizno, $attr, $company, $orig_name, Analyzer::analyze($tmp_path, [$attr], $attr));
+			$analysis = Analyzer::analyze($tmp_path, [$attr], '');
+			Db::saveFile($this->member_srl, $bizno, $attr, $company, $orig_name, $analysis);
+			return $analysis;
 		}
 		finally
 		{
 			@unlink($tmp_path);
 		}
-	}
-
-	public function storeRemove(string $attr, string $bizno): void
-	{
-		Db::deleteFile($this->member_srl, self::key($bizno), $attr);
-	}
-
-	/**
-	 * 귀속월 옮기기 (옮길 귀속월에 같은 사업장이 있으면 바꿈)
-	 */
-	public function storeMove(string $from, string $to, string $bizno): void
-	{
-		Db::moveFile($this->member_srl, self::key($bizno), $from, $to);
-	}
-
-	/**
-	 * 주민번호 원문은 작업 기록에 남기지 않음 (DB 에는 암호화)
-	 */
-	public static function stripRrn(array $analysis): array
-	{
-		foreach ($analysis['tabs'] ?? [] as $k => $tab)
-		{
-			foreach ($tab['people'] ?? [] as $i => $p)
-			{
-				unset($analysis['tabs'][$k]['people'][$i]['rrn_full']);
-			}
-		}
-		return $analysis;
-	}
-
-	/**
-	 * 사업장 분석 결과: DB 자료면 DB 에서, 옛 작업이면 원본 파일에서
-	 */
-	public function analysisFor(string $key): ?array
-	{
-		$b = $this->state['businesses'][$key] ?? null;
-		if (!$b)
-		{
-			return null;
-		}
-		if (!empty($b['store_attr']))
-		{
-			return Db::analysis($this->member_srl, $b['bizno'], $b['store_attr'], (string)$b['pay']);
-		}
-		return Analyzer::analyze($this->srcPath($key), $b['attrs'] ?? [$b['attr']], $b['pay']);
-	}
-
-	/**
-	 * 신고월 작업에 DB 자료 연결 (사원코드는 새로)
-	 */
-	public function linkBusiness(string $bizno, string $attr, array $meta, string $pay, bool $in_sheet): void
-	{
-		$bizno = self::key($bizno);
-		$key = self::key($bizno, $attr);
-		$analysis = Db::analysis($this->member_srl, $bizno, $attr, $pay);
-		if ($analysis === null)
-		{
-			return;
-		}
-		$this->state['businesses'][$key] = [
-			'key' => $key,
-			'bizno' => $bizno,
-			'company' => (string)($meta['company'] ?? ''),
-			'attrs' => [$attr],
-			'attr' => $attr,
-			'store_attr' => $attr,
-			'pay' => $pay,
-			'filename' => (string)($meta['filename'] ?? ''),
-			'uploaded' => (int)($meta['uploaded'] ?? time()),
-			'in_sheet' => $in_sheet,
-			'analysis' => self::stripRrn($analysis),
-		];
-		uasort($this->state['businesses'], function ($x, $y) { return strcmp($x['company'] . $x['key'], $y['company'] . $y['key']); });
-	}
-
-	/**
-	 * 사업장 파일 추가 (같은 사업자번호·귀속월이 있으면 새 파일로 바꿈)
-	 *
-	 * @param array $parsed ['bizno','company'] 파일명에서 읽은 값
-	 * @param array $target 시트 대상 줄 (없으면 null): company·ceo 를 시트 값으로
-	 */
-	public function addBusiness(string $tmp_path, string $orig_name, array $parsed, array $attrs, string $pay, ?array $target = null): array
-	{
-		$key = self::key($parsed['bizno']);
-		$path = $this->srcPath($key);
-		$this->dir('src/');
-		if (!(is_uploaded_file($tmp_path) ? move_uploaded_file($tmp_path, $path) : rename($tmp_path, $path)) && !copy($tmp_path, $path))
-		{
-			throw new \Exception('파일을 저장하지 못했습니다.');
-		}
-		$analysis = Analyzer::analyze($path, $attrs, $pay);
-		$this->state['businesses'][$key] = [
-			'key' => $key,
-			'bizno' => $parsed['bizno'],
-			'company' => $parsed['company'],
-			'attrs' => array_values($attrs),
-			'attr' => (string)(array_values($attrs)[0] ?? $pay),
-			'pay' => $pay,
-			'filename' => $orig_name,
-			'uploaded' => time(),
-			'in_sheet' => $target !== null,
-			'analysis' => $analysis,
-		];
-		uasort($this->state['businesses'], function ($x, $y) { return strcmp($x['company'], $y['company']); });
-		return $this->state['businesses'][$key];
-	}
-
-	public function removeBusiness(string $key): void
-	{
-		$b = $this->state['businesses'][$key] ?? null;
-		if ($b && !empty($b['store_attr']))
-		{
-			$this->storeRemove($b['store_attr'], $b['bizno']);
-		}
-		if (empty($b['store_attr']))
-		{
-			@unlink($this->srcPath($key));
-		}
-		unset($this->state['businesses'][$key]);
-	}
-
-	public function srcPath(string $key): string
-	{
-		$b = $this->state['businesses'][$key] ?? null;
-		if ($b && !empty($b['store_attr']))
-		{
-			return ''; // 원본은 저장 뒤 바로 지움
-		}
-		return $this->dir . 'src/' . preg_replace('/[^0-9\-]/', '', $key) . '.xlsx';
 	}
 
 	/**
@@ -417,36 +241,5 @@ class Job
 			@unlink($this->pendingPath((int)$n));
 		}
 		$this->state['pending'] = [];
-	}
-
-	/**
-	 * 사업장 1곳 요약 (목록 화면용): 인원·지급·공제·차인·경고 수
-	 */
-	public static function summary(array $b): array
-	{
-		$sum = ['people' => 0, 'pay' => 0, 'ded' => 0, 'net' => 0, 'danger' => 0, 'warn' => 0, 'tabs' => []];
-		foreach ($b['analysis']['tabs'] as $k => $t)
-		{
-			$sum['people'] += $t['count'];
-			$sum['pay'] += $t['pay'];
-			$sum['ded'] += $t['ded'];
-			$sum['net'] += $t['net'];
-			if ($t['count'])
-			{
-				$sum['tabs'][] = $t['label'] . ' ' . $t['count'];
-			}
-			foreach ($t['warnings'] as $w)
-			{
-				if ($w['level'] === 'danger')
-				{
-					$sum['danger']++;
-				}
-				elseif ($w['level'] === 'warn')
-				{
-					$sum['warn']++;
-				}
-			}
-		}
-		return $sum;
 	}
 }
