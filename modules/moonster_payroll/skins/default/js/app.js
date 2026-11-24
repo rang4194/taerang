@@ -2,7 +2,7 @@
 (function () {
 	'use strict';
 
-	var APP_VER = '0.17.2'; // conf/info.xml 버전과 같게 (다르면 화면 맨 아래 경고)
+	var APP_VER = '0.17.3'; // conf/info.xml 버전과 같게 (다르면 제목 옆 버전이 빨갛게 + 경고 줄)
 	var app, D, SCREEN, MID, PAY, ADMIN, BASE, GOOGLE;
 	var C = {};
 
@@ -105,6 +105,36 @@
 		});
 		return h + '</div>';
 	}
+	/* 저장 전 확인 (개선안 6·15): 이미 저장된 자료를 바꾸는 곳 + 머리 줄로 짐작한 탭 */
+	function saveCheckHtml(m) {
+		var h = '<span class="mpx-sm-h"><b id="mpx-sm-t" class="mpx-sm-t">' + esc(m.title) + '</b></span>';
+		if (m.found.length) {
+			h += '<div class="mpx-sc"><b class="mpx-sc-t">이미 저장된 자료 ' + m.found.length + '곳을 바꿔요</b>';
+			m.found.forEach(function (f) {
+				h += '<div class="mpx-sc-r"><b>' + esc(f.company || bizFmt(f.bizno)) + '</b><span>' + esc(mon(f.attr)) + ' 귀속</span><span class="mpx-hint">지금: ' + esc(countsText(f.counts)) + ' (' + esc(f.nick || '') + ' ' + esc(shortDt(f.at)) + ')' + (f.next ? ' → 새 파일: ' + esc(f.next) : ' → 새 파일로 바뀜') + '</span></div>';
+			});
+			h += '</div>';
+		}
+		if (m.tabs.length) {
+			h += '<div class="mpx-sc is-tab"><b class="mpx-sc-t">확인할 탭이 있어요 (' + m.tabs.length + '개 파일)</b>';
+			m.tabs.forEach(function (t) { h += '<div class="mpx-sc-r"><b>' + esc(t.name) + '</b><span class="mpx-hint">' + esc(t.text) + '</span></div>'; });
+			h += '</div>';
+		}
+		if (m.blocked.length) h += '<span class="mpx-desc mpx-red">' + esc(m.blocked.join(', ')) + ' : 같은 소득 탭을 고르기 전엔 저장하지 않아요.</span>';
+		if (m.note) h += '<span class="mpx-hint">' + esc(m.note) + '</span>';
+		h += '<span class="mpx-actions is-end"><button type="button" class="mpx-btn" data-sact="close">' + (m.go ? '취소' : '닫기') + '</button>' + (m.go ? '<button type="button" class="mpx-btn is-primary" data-sact="sc-go">' + esc(m.ok) + '</button>' : '') + '</span>';
+		return h;
+	}
+	function checkExisting(items, done) {
+		if (!items.length) { done([]); return; }
+		call('procMoonsterPayrollExisting', { items: JSON.stringify(items) }, function (d) { done((d && d.found) || []); }, function () { done([]); });
+	}
+	function tabText(p) {
+		var st = planOf(p), parts = [];
+		(p.plan || []).forEach(function (x, i) { if (!x.skip) parts.push('"' + x.sheet + '" → ' + (st.types[i] ? TAB_KO[st.types[i]] : '안 읽음')); });
+		var dup = planDup(p);
+		return parts.join(' · ') + (dup ? ' · ' + TAB_KO[dup] + ' 탭 2개 → 아직 안 고름' : st.merge ? ' · 합쳐서 읽음' : '');
+	}
 	function renderModal() {
 		var root = document.getElementById('mpx-modal-root');
 		if (!root) return;
@@ -136,6 +166,8 @@
 			h += '<span class="mpx-actions is-end"><button type="button" class="mpx-btn" data-sact="close">취소</button><button type="button" class="mpx-btn is-primary" data-sact="apply"' + (n && !m.busy ? '' : ' disabled') + '>' + (m.busy ? '반영하는 중…' : '고른 ' + n + '곳 반영하기') + '</button></span>';
 		} else if (m.kind === 'done') {
 			h += '<div class="mpx-sm-ok"><span class="mpx-okdot">' + ICON_OK + '</span><span><b id="mpx-sm-t" class="mpx-sm-t">' + num(m.applied) + '곳 반영했어요</b><span class="mpx-hint">' + (m.all && m.forced ? '시트 머리글이 바뀌어 전체를 반영했어요' : (m.left ? '고르지 않은 ' + num(m.left) + '곳은 노란 줄에 남아요' : '시트와 화면이 같아요')) + '</span></span></div><span class="mpx-actions is-end"><button type="button" class="mpx-btn is-primary" data-sact="reload">새로 보기</button></span>';
+		} else if (m.kind === 'save-check') {
+			h += saveCheckHtml(m);
 		} else if (m.kind === 'other') {
 			var c = m.cache, list = c.applied || [];
 			h += '<span class="mpx-sm-h"><b id="mpx-sm-t" class="mpx-sm-t">' + esc(c.by_nick || '다른 사람') + ' 님이 ' + esc(c.saved_at) + '에 시트를 업데이트했어요</b><span class="mpx-hint">' + (list.length ? '반영된 사업장 ' + list.length + '곳' + (c.pay && c.pay !== PAY.replace('-', '') ? ' · ' + esc(mon(c.pay)) + ' 지급 화면에서 반영' : '') : '이 지급월에 바뀐 사업장은 없어요') + ' · 지금 화면은 그 전 내용이에요</span></span>';
@@ -231,14 +263,15 @@
 			var b = e.target.closest('[data-sact]');
 			if (b) {
 				var a = b.getAttribute('data-sact');
-				if (a === 'bg') { if (e.target === b) closeModal(); return; }
-				if (a === 'close') { closeModal(); return; }
+				if (a === 'bg') { if (e.target === b) { var cb = S.modal && S.modal.cancel; closeModal(); if (cb) cb(); } return; }
+				if (a === 'close') { var cc = S.modal && S.modal.cancel; closeModal(); if (cc) cc(); return; }
 				if (a === 'reload') { location.reload(); return; }
 				if (a === 'apply') { applySync(); return; }
 				if (a === 'see-all') { openSync({ reuse: true }); return; }
 				if (a === 'see-req') { openSync({ reuse: true, only: 'req' }); return; }
 				if (a === 'see-other') { S.modal = { kind: 'other', cache: S.other }; renderModal(); return; }
 				if (a === 'first') { openSync({}); return; }
+				if (a === 'sc-go') { var go = S.modal && S.modal.go; closeModal(); if (go) go(); return; }
 				if (a === 'all' || a === 'one') return; // change 에서 처리
 			}
 			if (gp && !gp.hidden && !e.target.closest('.mpx-gwrap')) { gp.hidden = true; gb.setAttribute('aria-expanded', 'false'); }
@@ -271,7 +304,7 @@
 	function bindEsc() {
 		document.addEventListener('keydown', function (e) {
 			if (e.key !== 'Escape' && e.key !== 'Esc') return;
-			if (S.modal) { if (!(S.modal.kind === 'pick' && S.modal.busy)) closeModal(); return; }
+			if (S.modal) { if (!(S.modal.kind === 'pick' && S.modal.busy)) { var cx = S.modal.cancel; closeModal(); if (cx) cx(); } return; }
 			if (closePops()) return;
 			for (var i = 0; i < escHooks.length; i++) { if (escHooks[i]()) return; }
 		});
@@ -465,6 +498,8 @@
 		});
 		app.addEventListener('keydown', function (e) {
 			if (e.target.id !== 'mpx-q' || e.isComposing || e.keyCode === 229) return;
+			var qd = document.getElementById('mpx-qdrop');
+			if ((e.key === 'Escape' || e.key === 'Esc') && qd && qd.innerHTML) { e.preventDefault(); e.stopPropagation(); qd.innerHTML = ''; return; }
 			var opts = app.querySelectorAll('#mpx-qdrop a[role=option]');
 			if (!opts.length) return;
 			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -506,6 +541,72 @@
 	function uploadInput(bizno, attr, label, back) {
 		return '<label class="mpx-filebtn">' + esc(label) + form('procMoonsterPayrollUpload', { target_bizno: bizno, attr_ym: ymDash(attr), back: back || 'upload' },
 			'<input type="file" name="payroll_files" accept=".xlsx" data-autosubmit>', 'enctype="multipart/form-data" class="mpx-inline-form"') + '</label>';
+	}
+	var TAB_KO = { wage: '근로', biz: '사업', etc: '기타', daily: '일용' };
+	function shortDt(s) { s = String(s || ''); return s.length >= 12 ? s.slice(4, 6) + '-' + s.slice(6, 8) + ' ' + s.slice(8, 10) + ':' + s.slice(10, 12) : ''; }
+	function countsText(c) {
+		var t = Object.keys(c || {}).filter(function (k) { return c[k] > 0; }).map(function (k) { return (TAB_KO[k] || k) + ' ' + num(c[k]) + '명'; });
+		return t.length ? t.join(' · ') : '사람 없음';
+	}
+	// 줄마다 탭 고르기 상태 (다시 그려도 유지): P[n] = { types: [..], merge: bool }
+	var P = {};
+	function planOf(p) {
+		if (!P[p.n]) P[p.n] = { types: (p.plan || []).map(function (x) { return x.type || ''; }), merge: false };
+		return P[p.n];
+	}
+	function planNeedsCheck(p) {
+		return (p.plan || []).some(function (x) { return !x.skip && x.by !== 'name'; }) || !!planDup(p);
+	}
+	function planDup(p) {
+		var st = planOf(p), seen = {}, dup = '';
+		st.types.forEach(function (t, i) { if (t && !(p.plan[i] || {}).skip) { if (seen[t] && !dup) dup = t; seen[t] = true; } });
+		return st.merge ? '' : dup;
+	}
+	function planBlock(p) {
+		var plan = p.plan || [], st = planOf(p);
+		if (!plan.length) return '';
+		if (!planNeedsCheck(p)) {
+			var got = plan.filter(function (x) { return x.type && !x.skip; }).map(function (x) { return TAB_KO[x.type] + ' ' + num(x.count) + '명'; });
+			return '<small class="mpx-plan-ok">읽은 탭: ' + (got.length ? esc(got.join(' · ')) : '<b class="mpx-warn">읽을 탭 없음</b>') + '</small>';
+		}
+		var dup = planDup(p);
+		var h = '<div class="mpx-plan' + (dup ? ' is-dup' : '') + '"><b class="mpx-plan-t">⚠ 확인 필요 · ' + (dup ? '두 탭이 모두 ' + TAB_KO[dup] + '로 보여요 · 하나를 고르거나 합쳐 주세요' : '소득 이름이 아닌 탭이 있어요 · 머리 줄로 짐작했어요') + '</b>';
+		plan.forEach(function (x, i) {
+			if (x.skip) {
+				h += '<span class="mpx-plan-r is-skip"><span>탭 "' + esc(x.sheet) + '"</span><span class="mpx-hint">' + (x.skip === 'empty' ? '빈 탭 · 자동으로 건너뜀' : '신고서 탭 · 읽지 않음') + '</span></span>';
+				return;
+			}
+			var t = st.types[i] || '';
+			h += '<span class="mpx-plan-r"><span>탭 "' + esc(x.sheet) + '"</span><select name="tabs[' + p.n + '][' + i + ']" data-plan="' + p.n + '" data-i="' + i + '" aria-label="탭 ' + esc(x.sheet) + ' 소득">'
+				+ [['wage', '근로'], ['biz', '사업'], ['etc', '기타'], ['daily', '일용'], ['', '안 읽음']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === t ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('')
+				+ '</select><span class="mpx-hint">' + (x.by === 'name' ? '탭 이름으로' : x.by === 'head' ? '머리 줄로 짐작' : '<b class="mpx-warn">소득을 몰라요 · 골라 주세요</b>') + (x.type ? ' · ' + num(x.count) + '명 · 합계 ' + num(x.pay) : '') + '</span></span>';
+		});
+		if (dup) {
+			var n = 0;
+			plan.forEach(function (x, i) { if (st.types[i] === dup) n += x.count || 0; });
+			h += '<span class="mpx-actions"><button type="button" class="mpx-btn is-small" data-act="plan-first" data-v="' + p.n + '">앞 탭만 읽기</button><button type="button" class="mpx-btn is-small" data-act="plan-merge" data-v="' + p.n + '">둘 다 합치기 (' + num(n) + '명)</button><button type="button" class="mpx-btn is-small" data-act="plan-pick" data-v="' + p.n + '">직접 고르기</button></span>';
+		} else if (st.merge) {
+			h += '<span class="mpx-hint">같은 소득 탭을 합쳐서 읽어요 · <button type="button" class="mpx-link" data-act="plan-unmerge" data-v="' + p.n + '">합치기 취소</button></span><input type="hidden" name="merge[' + p.n + ']" value="Y">';
+		}
+		return h + '</div>';
+	}
+	function suggBlock(p) {
+		if (p.sugg && p.sugg.length) {
+			var h = '<span class="mpx-sugg"><span class="mpx-hint">지난달 같은 직원 있던 곳</span>';
+			p.sugg.forEach(function (x) {
+				var all = x.hit === x.total;
+				h += '<button type="button" class="mpx-sugg-b' + (all ? ' is-all' : '') + '" data-act="sugg" data-n="' + p.n + '" data-v="' + esc(x.value) + '"><b>' + esc(x.company) + '</b> ' + esc(bizFmt(x.bizno)) + '<span>' + (all ? '이 파일 ' + num(x.total) + '명 모두 ' : '이 파일 ' + num(x.total) + '명 중 ' + num(x.hit) + '명이 ') + (x.back === 2 ? '두 달 전에' : '지난달에') + ' 있었음</span></button>';
+			});
+			return h + '</span>';
+		}
+		return p.sugg_none ? '<span class="mpx-sugg"><span class="mpx-hint">추천 없음</span></span>' : '';
+	}
+	function bizFmt(b) { b = String(b || ''); return b.length === 10 ? b.slice(0, 3) + '-' + b.slice(3, 5) + '-' + b.slice(5) : b; }
+	function pendRow(p) {
+		var note = p.value === '' ? '<b class="mpx-warn">못 찾음 · 골라 주세요</b>' : (p.how === 'name' ? '업체명으로 짐작 · 확인' : '파일 이름 번호로 찾음') + (!p.in_sheet ? ' · <b class="mpx-warn">이 지급월 시트 목록에 없음</b>' : '');
+		if (p.exist) note += ' · <b class="mpx-warn">⚠ 이미 있음 · ' + esc(shortDt(p.exist.at)) + ' ' + esc(p.exist.nick || '') + ' 저장 (' + esc(countsText(p.exist.counts)) + ') → 새 파일로 바뀜</b>';
+		return '<div class="mpx-ptr"><span class="mpx-fname">' + esc(p.name) + '</span><span><span class="mpx-combo"><span class="mpx-combo-box"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input type="text" name="assign[' + p.n + ']" value="' + esc(p.value) + '" data-combo autocomplete="off" placeholder="사업자번호 또는 업체명"><button type="button" class="mpx-x" data-combo-clear aria-label="지우기"' + (p.value ? '' : ' hidden') + '>×</button></span><span class="mpx-combo-drop" hidden></span></span>'
+			+ suggBlock(p) + '<small>' + note + '</small>' + planBlock(p) + '</span><span><input type="month" name="attr[' + p.n + ']" value="' + esc(p.attr ? ymDash(p.attr) : '') + '"></span><span><button type="submit" name="one" value="' + p.n + '" class="mpx-btn is-small" formnovalidate>이 파일 저장</button></span></div>';
 	}
 	function renderUpload() {
 		var rows = D.rows || [];
@@ -575,19 +676,16 @@
 		if (D.pending && D.pending.length) {
 			var dl = '';
 			var inner = '<div class="mpx-ptable"><div class="mpx-ptr is-head"><span>파일</span><span>넣을 사업장 (사업자번호 업체명)</span><span>귀속월</span><span>하나씩</span></div>';
-			D.pending.forEach(function (p) {
-				var note = p.value === '' ? '<b class="mpx-warn">못 찾음 · 골라 주세요</b>' : (p.how === 'name' ? '업체명으로 짐작 · 확인' : '파일 이름 번호로 찾음') + (!p.in_sheet ? ' · <b class="mpx-warn">이 지급월 시트 목록에 없음</b>' : '') + (p.replace ? ' · 이미 올린 자료를 바꿈' : '');
-				inner += '<div class="mpx-ptr"><span class="mpx-fname">' + esc(p.name) + '</span><span><span class="mpx-combo"><span class="mpx-combo-box"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input type="text" name="assign[' + p.n + ']" value="' + esc(p.value) + '" data-combo autocomplete="off" placeholder="사업자번호 또는 업체명"><button type="button" class="mpx-x" data-combo-clear aria-label="지우기"' + (p.value ? '' : ' hidden') + '>×</button></span><span class="mpx-combo-drop" hidden></span></span><small>' + note + '</small></span><span><input type="month" name="attr[' + p.n + ']" value="' + esc(p.attr ? ymDash(p.attr) : '') + '"></span><span><button type="submit" name="one" value="' + p.n + '" class="mpx-btn is-small" formnovalidate>이 파일 저장</button></span></div>';
-			});
-			inner += '</div>' + dl + '<div class="mpx-pall"><div><b>한번에 저장</b><span class="mpx-hint">사업장을 고른 ' + D.pending.length + '개 파일을 모두 저장 · 비어 있는 줄은 건너뜀 · Enter 로는 저장되지 않아요</span></div><div class="mpx-actions"><button type="submit" name="all" value="Y" class="mpx-btn is-primary" data-confirm="' + D.pending.length + '개 파일을 한번에 저장할까요?\n사업장을 고르지 않은 파일은 지워져요.">한번에 저장 · ' + D.pending.length + '개</button><button type="submit" name="cancel" value="Y" class="mpx-btn" formnovalidate data-confirm="대기 중인 파일을 모두 지울까요?">모두 취소</button></div></div>';
+			D.pending.forEach(function (p) { inner += pendRow(p); });
+			inner += '</div>' + dl + '<div class="mpx-pall"><div><b>한번에 저장</b><span class="mpx-hint">사업장을 고른 ' + D.pending.length + '개 파일을 모두 저장 · 비어 있는 줄은 건너뜀 · Enter 로는 저장되지 않아요</span></div><div class="mpx-actions"><button type="submit" name="all" value="Y" class="mpx-btn is-primary">한번에 저장 · ' + D.pending.length + '개</button><button type="submit" name="cancel" value="Y" class="mpx-btn" formnovalidate data-confirm="대기 중인 파일을 모두 지울까요?">모두 취소</button></div></div>';
 			var popen = (D.prefs || {}).pending_open !== 'N';
 			h += '<section class="mpx-card mpx-pend' + (popen ? ' is-open' : '') + '" id="mp-pending"><button type="button" class="mpx-fold" data-act="fold-pend" aria-expanded="' + popen + '"><span class="mpx-fold-a" aria-hidden="true">' + (popen ? '▾' : '▸') + '</span><h2>사업장 정하기 · ' + D.pending.length + '개</h2><span class="mpx-hint">아직 저장 안 됨 · 24시간 보관</span><span class="mpx-hint mpx-fold-h">' + (popen ? '눌러서 접기' : '눌러서 펼치기') + '</span></button><div class="mpx-pend-b"' + (popen ? '' : ' hidden') + '>' + form('procMoonsterPayrollAssign', {}, inner, 'data-busy') + '</div></section>';
 		}
 		// 다시 그려도 사업장 정하기 칸에 쓰던 값은 그대로
 		var keep = {};
-		app.querySelectorAll('#mp-pending input[name]').forEach(function (i) { keep[i.name] = i.value; });
+		app.querySelectorAll('#mp-pending input[name]:not([type=hidden])').forEach(function (i) { keep[i.name] = i.value; });
 		app.innerHTML = h;
-		app.querySelectorAll('#mp-pending input[name]').forEach(function (i) {
+		app.querySelectorAll('#mp-pending input[name]:not([type=hidden])').forEach(function (i) {
 			if (keep.hasOwnProperty(i.name)) { i.value = keep[i.name]; var x = i.closest('.mpx-combo'); x = x && x.querySelector('[data-combo-clear]'); if (x) x.hidden = !i.value; }
 		});
 	}
@@ -672,6 +770,53 @@
 	}
 	function bindUpload() {
 		bindCombo();
+		app.addEventListener('change', function (e) {
+			var t = e.target;
+			if (!t.matches || !t.matches('select[data-plan]')) return;
+			var pn = +t.getAttribute('data-plan'), pp = (D.pending || []).filter(function (x) { return x.n === pn; })[0];
+			if (!pp) return;
+			planOf(pp).types[+t.getAttribute('data-i')] = t.value;
+			renderUpload();
+		});
+		// 사업장 정하기 저장 전 확인 (덮어쓰기·탭)
+		app.addEventListener('submit', function (e) {
+			var f = e.target;
+			if (!f.closest || !f.closest('#mp-pending') || f._mpxOk) return;
+			var btn = e.submitter;
+			if (!btn || (btn.name !== 'one' && btn.name !== 'all')) return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			var list = (D.pending || []).filter(function (p) { return btn.name === 'all' || String(p.n) === btn.value; });
+			var items = [], byKey = {}, tabs = [], blocked = [], chosen = 0;
+			list.forEach(function (p) {
+				var v = (f.querySelector('input[name="assign[' + p.n + ']"]') || {}).value || '';
+				var dg = v.replace(/[^0-9]/g, '').slice(0, 10);
+				var at = ((f.querySelector('input[name="attr[' + p.n + ']"]') || {}).value || '').replace('-', '');
+				if (dg.length !== 10) return;
+				chosen++;
+				if (planDup(p)) { blocked.push(p.name); return; }
+				if (planNeedsCheck(p)) tabs.push({ name: p.name, text: tabText(p) });
+				if (at) { items.push({ bizno: dg, attr: at }); byKey[dg + at] = p; }
+			});
+			if (btn.name === 'one' && !chosen) { f._mpxOk = true; submitWith(f, btn); return; }
+			checkExisting(items, function (found) {
+				found.forEach(function (x) {
+					var p = byKey[x.bizno + x.attr];
+					if (p) { var c = {}; (p.plan || []).forEach(function (pl, i) { var t = planOf(p).types[i]; if (t && !pl.skip) c[t] = (c[t] || 0) + (pl.count || 0); }); if (Object.keys(c).length) x.next = countsText(c); }
+				});
+				var simple = !found.length && !tabs.length && !blocked.length;
+				if (simple && btn.name === 'one') { f._mpxOk = true; submitWith(f, btn); return; }
+				var rest = chosen - found.length - blocked.length;
+				S.modal = {
+					kind: 'save-check', found: found, tabs: tabs, blocked: blocked,
+					title: found.length ? '이미 저장한 자료를 바꿔요' : tabs.length ? '확인할 탭이 있어요' : btn.name === 'all' ? chosen + '개 파일을 한번에 저장할까요?' : '저장할 수 없어요',
+					note: (btn.name === 'all' ? (rest > 0 && found.length ? '나머지 ' + rest + '곳은 새로 저장돼요. ' : '') + (list.length > chosen ? '사업장을 고르지 않은 ' + (list.length - chosen) + '개 파일은 지워져요. ' : '') : '') + (found.length ? '바꾼 뒤에는 되돌릴 수 없어요.' : tabs.length ? '짐작한 대로 저장해요. 다르면 [취소] 후 줄에서 소득을 바꿔 주세요.' : ''),
+					ok: found.length ? '바꾸고 저장' : '이대로 저장',
+					go: (btn.name === 'one' && blocked.length) || (btn.name === 'all' && !chosen) ? null : function () { f._mpxOk = true; submitWith(f, btn); }
+				};
+				renderModal();
+			});
+		}, true);
 		app.addEventListener('click', function (e) {
 			var b = e.target.closest('[data-act]');
 			if (!b) return;
@@ -691,6 +836,22 @@
 				D.prefs.pending_open = D.prefs.pending_open === 'N' ? 'Y' : 'N';
 				renderUpload();
 				call('procMoonsterPayrollSavePref', { key: 'pending_open', value: D.prefs.pending_open });
+				return;
+			}
+			if (a === 'sugg') {
+				var inp = app.querySelector('input[name="assign[' + b.getAttribute('data-n') + ']"]');
+				if (inp) { inp.value = b.getAttribute('data-v'); var xb = inp.closest('.mpx-combo').querySelector('[data-combo-clear]'); if (xb) xb.hidden = false; }
+				return;
+			}
+			if (a === 'plan-first' || a === 'plan-merge' || a === 'plan-unmerge' || a === 'plan-pick') {
+				var pn = +b.getAttribute('data-v'), pp = (D.pending || []).filter(function (x) { return x.n === pn; })[0];
+				if (!pp) return;
+				var st = planOf(pp);
+				if (a === 'plan-pick') { var s1 = app.querySelector('select[data-plan="' + pn + '"]'); if (s1) s1.focus(); return; }
+				if (a === 'plan-merge') st.merge = true;
+				if (a === 'plan-unmerge') st.merge = false;
+				if (a === 'plan-first') { var seen = {}; st.types = st.types.map(function (t, i) { if (!t || (pp.plan[i] || {}).skip) return t; if (seen[t]) return ''; seen[t] = true; return t; }); }
+				renderUpload();
 				return;
 			}
 			if (a === 'later') { call('procMoonsterPayrollUnknownLater', {}, function () { D.unknown = []; renderUpload(); }); return; }
@@ -1176,6 +1337,11 @@
 		app.innerHTML = h;
 	}
 
+	function submitWith(f, btn) {
+		if (f.requestSubmit && btn) { f.requestSubmit(btn); return; }
+		if (btn && btn.name) { var hi = document.createElement('input'); hi.type = 'hidden'; hi.name = btn.name; hi.value = btn.value; f.appendChild(hi); }
+		f.submit();
+	}
 	/* ── 공통: 파일 고르면 바로 올리기, 확인 창, 처리 중 표시, 스크롤 위치 ── */
 	function bindCommon() {
 		app.addEventListener('change', function (e) {
@@ -1183,9 +1349,14 @@
 			if (t.matches('input[type=file][data-autosubmit]') && t.files.length) {
 				var f = t.closest('form');
 				var lab = t.closest('.mpx-filebtn');
-				if (lab) lab.classList.add('is-busy');
-				keepScroll();
-				f.submit();
+				var go = function () { if (lab) lab.classList.add('is-busy'); keepScroll(); f.submit(); };
+				var bz = (f.querySelector('input[name=target_bizno]') || {}).value || '', am = ((f.querySelector('input[name=attr_ym]') || {}).value || '').replace('-', '');
+				// 이미 저장된 사업장·귀속월이면 한 번 더 묻기 (개선안 6)
+				checkExisting(bz && am ? [{ bizno: bz, attr: am }] : [], function (found) {
+					if (!found.length) { go(); return; }
+					S.modal = { kind: 'save-check', found: found, tabs: [], blocked: [], title: '이미 저장한 자료를 바꿔요', note: '파일: ' + t.files[0].name + ' · 바꾼 뒤에는 되돌릴 수 없어요.', ok: '바꾸고 저장', go: go, cancel: function () { t.value = ''; } };
+					renderModal();
+				});
 			}
 			if (t.matches('input[data-files]')) {
 				if (!t._mpxOk && needConvert(t.files)) { takeFiles(t, t.files); return; }
@@ -1320,9 +1491,13 @@
 			var sv = ver.getAttribute('data-v') || '';
 			if (sv && sv !== APP_VER) {
 				ver.className += ' is-warn';
-				ver.textContent = '급여 관리 ' + sv + ' · 화면 파일(app.js)은 ' + APP_VER + ' · 서로 달라요: app.js 를 다시 올리고 files/cache 를 비운 뒤 Ctrl+F5';
+				ver.textContent = sv + ' · 화면 ' + APP_VER;
+				var vw = document.createElement('p');
+				vw.className = 'mpx-flash is-danger';
+				vw.textContent = '버전이 서로 달라요: 모듈 ' + sv + ' · 화면 파일(app.js) ' + APP_VER + ' · app.js 를 다시 올리고 files/cache 를 비운 뒤 Ctrl+F5 를 눌러 주세요';
+				app.parentNode.insertBefore(vw, app);
 			} else {
-				ver.textContent = '급여 관리 ' + APP_VER;
+				ver.textContent = APP_VER;
 			}
 		}
 		var R = { list: [renderList, bindList], upload: [renderUpload, bindUpload], detail: [renderDetail, bindDetail], dict: [function () { renderDict(); }, null], google: [renderGoogle, null], config: [renderConfig, null], account: [renderAccount, null] };

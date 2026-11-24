@@ -17,6 +17,7 @@
 	<header class="mpx-top">
 		<div class="mpx-top-l">
 			<h1 class="mpx-title"><a href="@url(['mid' => $mid, 'pay' => $mp_pay])">{{ $mp_title }}</a></h1>
+			<span class="mpx-ver" id="mpx-ver" data-v="{{ $mp_data['version'] ?? '' }}" title="급여 관리 모듈 버전">{{ $mp_data['version'] ?? '' }}</span>
 			@if (in_array($mp_screen, ['list', 'upload', 'detail'], true))
 			<form action="./" method="get" class="mpx-pay">
 				<input type="hidden" name="mid" value="{{ $mid }}" />
@@ -106,6 +107,5 @@
 	</div>
 	<script type="application/json" id="mpx-data">{!! $mp_json !!}</script>
 	<div id="mpx-modal-root"></div>
-	<p class="mpx-ver" id="mpx-ver" data-v="{{ $mp_data['version'] ?? '' }}">급여 관리 {{ $mp_data['version'] ?? '' }}</p>
 	<noscript><p class="mpx-flash is-warn">이 화면은 자바스크립트가 켜져 있어야 보입니다.</p></noscript>
 </div>

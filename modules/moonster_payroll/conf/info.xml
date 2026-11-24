@@ -3,7 +3,7 @@
 	<title xml:lang="ko">급여 관리</title>
 	<title xml:lang="en">Payroll</title>
 	<description xml:lang="ko">구글 시트의 지급월 대상 사업장 목록을 보여 주고, 사업장별 급여 엑셀(근로·사업·기타·일용)을 올려 읽은 값을 DB에 저장합니다. 저장한 값으로 SmartA 양식 엑셀을 만들어 받을 수 있습니다. 원본 엑셀은 읽은 뒤 바로 지웁니다.</description>
-	<version>0.17.2</version>
+	<version>0.17.3</version>
 	<date>2026-11-24</date>
 	<category>service</category>
 	<author email_address="" link="https://moonster.kr">

@@ -116,39 +116,45 @@ class Analyzer
 	 * @param string|array $ym_attr 귀속월 YYYYMM (신고 블록이 둘이면 둘 다 — 파일 하나에 두 귀속월이 섞여 있을 수 있음)
 	 * @param string $ym_pay 지급월 YYYYMM
 	 */
-	public static function analyze(string $path, $ym_attr, string $ym_pay): array
+	public static function analyze(string $path, $ym_attr, string $ym_pay, ?array $choice = null): array
 	{
 		$ym_attr = array_values(array_filter((array)$ym_attr));
 		$sheets = Xlsx::read($path);
 		$result = ['tabs' => [], 'warnings' => []];
+		$picked = self::pickSheets($sheets, $choice);
 
 		foreach (self::TABS as $key => $def)
 		{
-			$sheet_name = self::_findSheet(array_keys($sheets), $def['names']);
-			$tab = [
-				'key' => $key,
-				'label' => $def['label'],
-				'sheet' => $sheet_name,
-				'present' => $sheet_name !== null,
-				'count' => 0,
-				'pay' => 0,
-				'ded' => 0,
-				'net' => 0,
-				'people' => [],
-				'warnings' => [],
-			];
-			if ($sheet_name !== null)
+			$names = $picked[$key] ?? [];
+			$tab = self::_blankTab($key);
+			$tab['sheet'] = $names ? implode(' + ', $names) : null;
+			$tab['present'] = (bool)$names;
+			foreach ($names as $i => $sheet_name)
 			{
+				$one = $i === 0 ? $tab : self::_blankTab($key);
 				$rows = $sheets[$sheet_name];
 				if ($key === 'wage')
 				{
-					self::_wage($rows, $tab);
+					self::_wage($rows, $one);
 				}
 				else
 				{
-					self::_official($key, $rows, $tab, $ym_attr, $ym_pay);
+					self::_official($key, $rows, $one, $ym_attr, $ym_pay);
 				}
+				if ($i === 0)
+				{
+					$tab = $one;
+					continue;
+				}
+				// 같은 소득 탭 둘 이상 합치기 (사용자가 고른 경우)
+				$tab['people'] = array_merge($tab['people'], $one['people']);
+				$tab['pay'] += $one['pay'];
+				$tab['ded'] += $one['ded'];
+				$tab['net'] += $one['net'];
+				$tab['count'] = count($tab['people']);
+				$tab['warnings'] = array_merge($tab['warnings'], $one['warnings']);
 			}
+			$tab['sheet'] = $names ? implode(' + ', $names) : null;
 			$result['tabs'][$key] = $tab;
 		}
 
@@ -166,6 +172,253 @@ class Analyzer
 			$result['warnings'][] = ['level' => 'info', 'text' => '모든 탭에 자료가 없습니다.'];
 		}
 		return $result;
+	}
+
+	protected static function _blankTab(string $key): array
+	{
+		return [
+			'key' => $key,
+			'label' => self::TABS[$key]['label'],
+			'sheet' => null,
+			'present' => false,
+			'count' => 0,
+			'pay' => 0,
+			'ded' => 0,
+			'net' => 0,
+			'people' => [],
+			'warnings' => [],
+		];
+	}
+
+	/**
+	 * 머리 줄 글자로 소득 짐작 (탭 이름이 sheet1 등일 때)
+	 *  근로 = 사원명 + 지급액계/기본급/차인지급액 · 일용 = 근무일수/최종근무일 + 총지급액
+	 *  기타 = 소득자명 + 필요경비 · 사업 = 소득자명 + 지급총액 (필요경비 없음)
+	 */
+	public static function guessByHead(array $rows): ?string
+	{
+		$h = [];
+		foreach ($rows as $r => $cells)
+		{
+			if ($r > 15)
+			{
+				break;
+			}
+			foreach ($cells as $v)
+			{
+				$n = self::normHead((string)$v);
+				if ($n !== '')
+				{
+					$h[$n] = true;
+				}
+			}
+		}
+		$has = function (array $words) use ($h) {
+			foreach ($words as $w)
+			{
+				if (isset($h[$w]))
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+		if ($has(['근무일수', '최종근무일']) && $has(['총지급액']))
+		{
+			return 'daily';
+		}
+		if ($has(['소득자명']) && $has(['필요경비']))
+		{
+			return 'etc';
+		}
+		if ($has(['소득자명']) && $has(['지급총액']))
+		{
+			return 'biz';
+		}
+		if ($has(['사원명']) && $has(['지급액계', '기본급', '차인지급액']))
+		{
+			return 'wage';
+		}
+		return null;
+	}
+
+	protected static function _isSkipSheet(string $name): bool
+	{
+		foreach (self::SKIP_SHEETS as $w)
+		{
+			if (mb_strpos(self::normHead($name), $w) !== false)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	protected static function _byName(string $name): ?string
+	{
+		foreach (self::TABS as $key => $def)
+		{
+			foreach ($def['names'] as $cand)
+			{
+				if (self::normHead($name) === self::normHead($cand))
+				{
+					return $key;
+				}
+			}
+		}
+		foreach (self::TABS as $key => $def)
+		{
+			foreach ($def['names'] as $cand)
+			{
+				if (mb_strpos(self::normHead($name), self::normHead($cand)) !== false)
+				{
+					return $key;
+				}
+			}
+		}
+		return null;
+	}
+
+	protected static function _isEmptySheet(array $rows): bool
+	{
+		foreach ($rows as $cells)
+		{
+			foreach ($cells as $v)
+			{
+				if (trim((string)$v) !== '')
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * 탭마다 어떻게 읽을지 (사업장 정하기 줄에 보여 줌)
+	 * @return array [['sheet','by'=>'name'|'head'|'','type'=>key|'','skip'=>사유|'','count','pay']]
+	 */
+	public static function sheetPlan(array $sheets): array
+	{
+		$plan = [];
+		foreach ($sheets as $name => $rows)
+		{
+			$name = (string)$name;
+			$row = ['sheet' => $name, 'by' => '', 'type' => '', 'skip' => '', 'count' => 0, 'pay' => 0];
+			if (self::_isSkipSheet($name))
+			{
+				$row['skip'] = 'report';
+			}
+			elseif (self::_isEmptySheet((array)$rows))
+			{
+				$row['skip'] = 'empty';
+			}
+			elseif (($t = self::_byName($name)) !== null)
+			{
+				$row['by'] = 'name';
+				$row['type'] = $t;
+			}
+			elseif (($t = self::guessByHead((array)$rows)) !== null)
+			{
+				$row['by'] = 'head';
+				$row['type'] = $t;
+			}
+			if ($row['type'] !== '')
+			{
+				$tab = self::_blankTab($row['type']);
+				if ($row['type'] === 'wage')
+				{
+					self::_wage((array)$rows, $tab);
+				}
+				else
+				{
+					self::_official($row['type'], (array)$rows, $tab, [], '');
+				}
+				$row['count'] = (int)$tab['count'];
+				$row['pay'] = (int)$tab['pay'];
+			}
+			$plan[] = $row;
+		}
+		return $plan;
+	}
+
+	/**
+	 * 소득별로 읽을 탭 이름
+	 *  $choice = null : 자동 (이름이 맞는 탭 → 없으면 머리 줄로 짐작한 탭, 같은 소득이 둘이면 앞 탭만)
+	 *  $choice = [탭 이름 => 소득 key 또는 ''] : 사용자가 고른 대로 (같은 소득 여러 탭이면 합침)
+	 */
+	public static function pickSheets(array $sheets, ?array $choice = null): array
+	{
+		$picked = [];
+		if ($choice !== null)
+		{
+			foreach ($sheets as $name => $rows)
+			{
+				$t = (string)($choice[(string)$name] ?? '');
+				if ($t !== '' && isset(self::TABS[$t]) && !self::_isSkipSheet((string)$name))
+				{
+					$picked[$t][] = (string)$name;
+				}
+			}
+			return $picked;
+		}
+		$plan = [];
+		foreach ($sheets as $name => $rows)
+		{
+			$name = (string)$name;
+			if (self::_isSkipSheet($name) || self::_isEmptySheet((array)$rows))
+			{
+				continue;
+			}
+			$plan[] = [$name, self::_byName($name), null, (array)$rows];
+		}
+		foreach (self::TABS as $key => $def)
+		{
+			// 이름이 정확히 맞는 탭 먼저 (예전 _findSheet 와 같은 순서)
+			foreach ($def['names'] as $cand)
+			{
+				foreach ($plan as $p)
+				{
+					if (!isset($picked[$key]) && self::normHead($p[0]) === self::normHead($cand))
+					{
+						$picked[$key] = [$p[0]];
+					}
+				}
+			}
+			if (!isset($picked[$key]))
+			{
+				foreach ($plan as $p)
+				{
+					if ($p[1] === $key)
+					{
+						$picked[$key] = [$p[0]];
+						break;
+					}
+				}
+			}
+		}
+		$used = [];
+		foreach ($picked as $names)
+		{
+			$used[$names[0]] = true;
+		}
+		foreach (self::TABS as $key => $def)
+		{
+			if (isset($picked[$key]))
+			{
+				continue;
+			}
+			foreach ($plan as $p)
+			{
+				if ($p[1] === null && !isset($used[$p[0]]) && self::guessByHead($p[3]) === $key)
+				{
+					$picked[$key] = [$p[0]];
+					$used[$p[0]] = true;
+					break;
+				}
+			}
+		}
+		return $picked;
 	}
 
 	protected static function _findSheet(array $names, array $candidates): ?string

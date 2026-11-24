@@ -255,6 +255,60 @@ class Db
 	}
 
 	/**
+	 * 귀속월 하나의 주민번호 → 사업장 목록 (사업장 정하기 추천용, 요청 안에서만 씀)
+	 * @return array [주민번호 13자리 => [사업자번호 => 업체명]]
+	 */
+	public static function rrnIndex(string $attr): array
+	{
+		static $cache = [];
+		if (isset($cache[$attr]))
+		{
+			return $cache[$attr];
+		}
+		$map = [];
+		if (self::tablesReady())
+		{
+			foreach (self::all('SELECT p.rrn_enc, f.bizno, f.company FROM moonster_payroll_person p JOIN moonster_payroll_file f ON f.file_srl = p.file_srl WHERE f.attr_ym = ?', [$attr]) as $row)
+			{
+				$rrn = preg_replace('/[^0-9]/', '', self::rrn((string)$row->rrn_enc));
+				if (strlen($rrn) === 13)
+				{
+					$map[$rrn][(string)$row->bizno] = (string)$row->company;
+				}
+			}
+		}
+		return $cache[$attr] = $map;
+	}
+
+	/**
+	 * 이미 저장된 자료 요약 (덮어쓰기 확인용): 언제·누가·소득별 인원
+	 */
+	public static function fileInfo(string $bizno, string $attr): ?array
+	{
+		$f = self::getFile($bizno, $attr);
+		if (!$f)
+		{
+			return null;
+		}
+		$nick = '';
+		if ((int)$f->member_srl)
+		{
+			$m = \MemberModel::getMemberInfoByMemberSrl((int)$f->member_srl);
+			$nick = (string)($m->nick_name ?? '');
+		}
+		$counts = [];
+		foreach (explode(',', (string)$f->tab_counts) as $kv)
+		{
+			[$k, $v] = array_pad(explode(':', $kv, 2), 2, '0');
+			if ((int)$v > 0)
+			{
+				$counts[$k] = (int)$v;
+			}
+		}
+		return ['at' => (string)$f->regdate, 'nick' => $nick, 'company' => (string)$f->company, 'filename' => (string)$f->filename, 'counts' => $counts];
+	}
+
+	/**
 	 * 귀속월 옮기기 (옮길 귀속월에 같은 사업장이 있으면 그것을 지움)
 	 */
 	public static function moveFile(string $bizno, string $from, string $to): void

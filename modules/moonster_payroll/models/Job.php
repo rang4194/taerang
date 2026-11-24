@@ -211,12 +211,12 @@ class Job
 	 * 올린 파일 읽어 DB 저장 → 원본(임시 파일) 바로 지움
 	 * @return array 분석 결과 (처음 본 수당 찾기에 씀)
 	 */
-	public function storePut(string $tmp_path, string $orig_name, string $bizno, string $company, string $attr): array
+	public function storePut(string $tmp_path, string $orig_name, string $bizno, string $company, string $attr, ?array $choice = null): array
 	{
 		$bizno = self::key($bizno);
 		try
 		{
-			$analysis = Analyzer::analyze($tmp_path, [$attr], '');
+			$analysis = Analyzer::analyze($tmp_path, [$attr], '', $choice);
 			Db::saveFile($this->member_srl, $bizno, $attr, $company, $orig_name, $analysis);
 			return $analysis;
 		}

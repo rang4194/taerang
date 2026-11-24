@@ -466,8 +466,8 @@ span.mpx-ichip{cursor:default}
 .mpx-str a{font-weight:700;font-size:13px;text-decoration:none;color:var(--on-t)!important;text-align:right}
 .mpx-x[hidden]{display:none!important}
 #mpx-q::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
-.mpx-ver{margin:24px 0 8px;font-size:12px;color:var(--t3);text-align:center}
-.mpx-ver.is-warn{color:#b3261e;font-weight:700}
+.mpx-ver{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:11px;background:#eef1f5;font-size:12px;font-weight:600;color:var(--t3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mpx-ver.is-warn{background:#fde8e6;color:#b3261e;font-weight:700}
 .mpx-combo{position:relative;display:block}
 .mpx-combo-box{display:flex;align-items:center;gap:6px;height:38px;background:#fff;border:1px solid #b9c2d0;border-radius:8px;padding:0 4px 0 10px;color:var(--t3)}
 .mpx-combo-box:focus-within{border-color:var(--on-t);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
@@ -485,3 +485,24 @@ span.mpx-ichip{cursor:default}
 .mpx-combo-drop a span:not(.mpx-ob){font-size:13px;color:var(--t2);font-variant-numeric:tabular-nums}
 .mpx-combo-drop .mpx-drop-none{padding:8px 10px;font-size:12px;color:var(--t3)}
 .mpx-combo-drop .mpx-drop-foot{padding:6px 10px 2px;font-size:12px;color:var(--t3);border-top:1px solid #eef0f4;margin-top:4px}
+
+/* 0.17.3: 사업장 정하기 · 주민번호 추천 / 탭 고르기 / 저장 전 확인 */
+.mpx-sugg{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.mpx-sugg-b{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;min-height:32px;padding:4px 10px;border:1px solid #cfd4dc;border-radius:8px;background:#fff;color:var(--t);font-size:13px;cursor:pointer;text-align:left}
+.mpx-sugg-b span{font-size:12px;color:var(--t2)}
+.mpx-sugg-b:hover{border-color:var(--on-t)}
+.mpx-sugg-b.is-all{background:#e3f4e8;border-color:#9fd3b0}
+.mpx-plan-ok{display:block;color:var(--t3)}
+.mpx-plan{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:8px 10px;border:1px solid #f0c987;border-radius:8px;background:#fff8ec}
+.mpx-plan.is-dup{border-color:#e8a19a;background:#fdf0ee}
+.mpx-plan-t{font-size:13px;color:#8a5a00}
+.mpx-plan.is-dup .mpx-plan-t{color:#b3261e}
+.mpx-plan-r{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px}
+.mpx-plan-r select{height:32px;font-size:13px}
+.mpx-plan-r.is-skip{color:var(--t3)}
+.mpx-link{border:0;background:none;padding:0;color:var(--on-t);text-decoration:underline;cursor:pointer;font:inherit}
+.mpx-sc{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid #e8a19a;border-radius:10px;background:#fdf0ee;margin:4px 0}
+.mpx-sc.is-tab{border-color:#f0c987;background:#fff8ec}
+.mpx-sc-t{font-size:14px}
+.mpx-sc-r{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}
+.mpx-search-box:focus-within{border-color:var(--on-t);box-shadow:0 0 0 3px rgba(37,99,235,.15)}

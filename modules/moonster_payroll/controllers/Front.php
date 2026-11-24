@@ -272,9 +272,27 @@ class Front extends Base
 				'value' => $pf['guess'] !== '' ? Analyzer::formatBizno($pf['guess']) . ' ' . ($t['company'] ?? $pf['company'] ?? '') : '',
 				'in_sheet' => $t !== null,
 				'replace' => $pf['guess'] !== '' && Db::getFile($pf['guess'], (string)($pf['attr'] ?? '')) !== null,
+				'exist' => $pf['guess'] !== '' ? Db::fileInfo($pf['guess'], (string)($pf['attr'] ?? '')) : null,
+				'plan' => array_values((array)($pf['plan'] ?? [])),
+				'sugg' => self::_suggShown($pf),
+				'sugg_none' => empty($pf['sugg']) && $pf['guess'] === '',
 			];
 		}
 		return $list;
+	}
+
+	/**
+	 * 주민번호 추천 중 보여 줄 것: 파일 이름으로 찾은 곳이 1순위와 같으면 안 보임, 다르면 찾은 곳을 빼고 보임
+	 */
+	protected static function _suggShown(array $pf): array
+	{
+		$list = array_values((array)($pf['sugg'] ?? []));
+		$guess = (string)($pf['guess'] ?? '');
+		if ($guess !== '' && $list && $list[0]['bizno'] === $guess)
+		{
+			return [];
+		}
+		return array_values(array_filter($list, function ($x) use ($guess) { return $x['bizno'] !== $guess; }));
 	}
 
 	/**
@@ -566,9 +584,136 @@ class Front extends Base
 	}
 
 	/**
+	 * 한꺼번에 올린 파일 미리 보기: 탭마다 읽을 소득 + 주민번호로 사업장 추천
+	 *  추천 = 이 파일 직원 주민번호가 지난달(없으면 두 달 전) 저장 자료의 어느 사업장에 있었는지, 많이 겹치는 순 최대 3곳
+	 */
+	protected function _inspect(string $path, string $attr, array $targets): array
+	{
+		$out = ['plan' => [], 'sugg' => []];
+		try
+		{
+			$sheets = Xlsx::read($path);
+			$out['plan'] = Analyzer::sheetPlan($sheets);
+			$a = Analyzer::analyze($path, [$attr], '');
+		}
+		catch (\Exception $e)
+		{
+			return $out;
+		}
+		$rrns = [];
+		foreach ($a['tabs'] as $tab)
+		{
+			foreach ($tab['people'] as $p)
+			{
+				$r = preg_replace('/[^0-9]/', '', (string)($p['rrn_full'] ?? ''));
+				if (strlen($r) === 13)
+				{
+					$rrns[$r] = true;
+				}
+			}
+		}
+		if (!$rrns || strlen($attr) !== 6)
+		{
+			return $out;
+		}
+		$base = mktime(0, 0, 0, (int)substr($attr, 4, 2), 1, (int)substr($attr, 0, 4));
+		foreach ([1, 2] as $back)
+		{
+			$index = Db::rrnIndex(date('Ym', strtotime("-{$back} month", $base)));
+			if (!$index)
+			{
+				continue;
+			}
+			$hit = [];
+			$names = [];
+			foreach (array_keys($rrns) as $r)
+			{
+				foreach ($index[$r] ?? [] as $bizno => $company)
+				{
+					$hit[$bizno] = ($hit[$bizno] ?? 0) + 1;
+					$names[$bizno] = $company;
+				}
+			}
+			arsort($hit);
+			foreach (array_slice($hit, 0, 3, true) as $bizno => $n)
+			{
+				$bizno = (string)$bizno;
+				$t = $targets[$bizno] ?? null;
+				$out['sugg'][] = [
+					'bizno' => $bizno,
+					'value' => Analyzer::formatBizno($bizno) . ' ' . ($t && $t['company'] !== '' ? $t['company'] : $names[$bizno]),
+					'company' => $t && $t['company'] !== '' ? $t['company'] : $names[$bizno],
+					'hit' => $n,
+					'total' => count($rrns),
+					'back' => $back,
+				];
+			}
+			break;
+		}
+		return $out;
+	}
+
+	/**
+	 * 사업장 정하기 줄에서 고른 탭별 소득 → Analyzer 선택값 (안 보냈으면 null = 자동)
+	 * @return array [선택값|null, 같은 소득 탭이 둘 이상인데 합치기를 안 골랐으면 그 소득 이름]
+	 */
+	protected static function _tabChoice(array $pf, $posted, bool $merge): array
+	{
+		if (!is_array($posted) || empty($pf['plan']))
+		{
+			return [null, ''];
+		}
+		$choice = [];
+		$seen = [];
+		$dup = '';
+		foreach ($pf['plan'] as $i => $row)
+		{
+			$t = (string)($posted[$i] ?? $row['type']);
+			$t = isset(Analyzer::TABS[$t]) ? $t : '';
+			$choice[(string)$row['sheet']] = $t;
+			if ($t !== '')
+			{
+				if (isset($seen[$t]) && !$merge)
+				{
+					$dup = Analyzer::TABS[$t]['label'];
+				}
+				$seen[$t] = true;
+			}
+		}
+		return [$choice, $dup];
+	}
+
+	/**
+	 * 덮어쓰기 확인 (JSON): items = [{bizno, attr}] → 이미 저장된 것만 [{bizno, attr, at, nick, company, counts}]
+	 */
+	public function procMoonsterPayrollExisting()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		$items = json_decode((string)Context::get('items'), true);
+		$found = [];
+		foreach (is_array($items) ? array_slice($items, 0, Job::MAX_FILES) : [] as $it)
+		{
+			$bizno = substr(preg_replace('/[^0-9]/', '', (string)($it['bizno'] ?? '')), 0, 10);
+			$attr = self::_ym((string)($it['attr'] ?? '')) ?? '';
+			if (strlen($bizno) !== 10 || $attr === '')
+			{
+				continue;
+			}
+			if ($info = Db::fileInfo($bizno, $attr))
+			{
+				$found[] = ['bizno' => $bizno, 'attr' => $attr] + $info;
+			}
+		}
+		$this->add('found', $found);
+	}
+
+	/**
 	 * 파일 하나 DB 에 넣기 (업체명: 시트 값 → 입력값 → 번호)
 	 */
-	protected function _put(Job $job, string $tmp, string $name, string $bizno, string $company, array $targets, string $attr): array
+	protected function _put(Job $job, string $tmp, string $name, string $bizno, string $company, array $targets, string $attr, ?array $choice = null): array
 	{
 		$target = $targets[$bizno] ?? null;
 		if ($target && $target['company'] !== '' && empty($target['extra']))
@@ -576,8 +721,8 @@ class Front extends Base
 			$company = $target['company'];
 		}
 		$company = $company !== '' ? $company : Analyzer::formatBizno($bizno);
-		$analysis = $job->storePut($tmp, $name, $bizno, $company, $attr);
-		Db::log('save', $bizno, ['attr' => $attr, 'company' => $company, 'filename' => $name]);
+		$analysis = $job->storePut($tmp, $name, $bizno, $company, $attr, $choice);
+		Db::log('save', $bizno, ['attr' => $attr, 'company' => $company, 'filename' => $name, 'source' => 'upload']);
 		return $analysis;
 	}
 
@@ -673,7 +818,8 @@ class Front extends Base
 				continue;
 			}
 			$g = self::_guess($name, $targets);
-			$job->state['pending'][$n] = ['name' => $name, 'guess' => $g['bizno'], 'how' => $g['how'], 'company' => $g['company'], 'attr' => $attr];
+			$look = $this->_inspect($job->pendingPath($n), $attr, $targets);
+			$job->state['pending'][$n] = ['name' => $name, 'guess' => $g['bizno'], 'how' => $g['how'], 'company' => $g['company'], 'attr' => $attr, 'plan' => $look['plan'], 'sugg' => $look['sugg']];
 		}
 		$job->save();
 		if (!$job->state['pending'])
@@ -703,6 +849,8 @@ class Front extends Base
 		}
 		$assign = self::_arr(Context::get('assign'));
 		$attr_in = self::_arr(Context::get('attr'));
+		$tabs_in = self::_arr(Context::get('tabs'));
+		$merge_in = self::_arr(Context::get('merge'));
 		$targets = $this->_targetMap();
 		$ok = 0;
 		$notes = [];
@@ -750,6 +898,18 @@ class Front extends Base
 				@unlink($path);
 				continue;
 			}
+			[$choice, $dup] = self::_tabChoice($pf, $tabs_in[$n] ?? null, ($merge_in[$n] ?? '') === 'Y');
+			if ($dup !== '')
+			{
+				if ($one !== null)
+				{
+					$this->_flash('warn', $pf['name'] . ' : 두 탭이 모두 ' . $dup . '으로 골라져 있어요. [앞 탭만 읽기]나 [둘 다 합치기]를 골라 주세요', []);
+					return $this->_go(['part' => 'upload'], 'mp-pending');
+				}
+				$notes[] = $pf['name'] . ' : 두 탭이 모두 ' . $dup . '이라 저장하지 않음 (다시 올려서 골라 주세요)';
+				@unlink($path);
+				continue;
+			}
 			if (isset($used[$bizno . $pf_attr]))
 			{
 				$notes[] = $pf['name'] . ' : ' . $used[$bizno . $pf_attr] . ' 과 같은 사업장·귀속월이라 나중 파일로 바꿈';
@@ -761,7 +921,7 @@ class Front extends Base
 			try
 			{
 				$typed = trim(preg_replace('/^[0-9\-\s]+/', '', (string)$assign[$n]));
-				$analyses[] = $this->_put($job, $path, $pf['name'], $bizno, $typed !== '' ? $typed : (string)$pf['company'], $targets, $pf_attr);
+				$analyses[] = $this->_put($job, $path, $pf['name'], $bizno, $typed !== '' ? $typed : (string)$pf['company'], $targets, $pf_attr, $choice);
 				$used[$bizno . $pf_attr] = $pf['name'];
 				$last_attr = $pf_attr;
 				$ok++;
