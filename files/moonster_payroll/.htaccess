@@ -1,8 +1,0 @@
-# moonster_payroll: 급여 파일 보관 폴더, 웹에서 열지 못하게 막음
-<IfModule mod_authz_core.c>
-	Require all denied
-</IfModule>
-<IfModule !mod_authz_core.c>
-	Order allow,deny
-	Deny from all
-</IfModule>
