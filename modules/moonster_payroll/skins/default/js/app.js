@@ -1093,7 +1093,7 @@
 		function toXlsx(X, f) {
 			return f.arrayBuffer().then(function (buf) {
 				var wb = X.read(buf, { type: 'array', cellDates: false, raw: /\.csv$/i.test(f.name) });
-				var out = X.write(wb, { bookType: 'xlsx', type: 'array', bookSST: true });
+				var out = X.write(wb, { bookType: 'xlsx', type: 'array', bookSST: true, compression: true });
 				return new File([out], f.name.replace(CONV, '') + '.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 			});
 		}
