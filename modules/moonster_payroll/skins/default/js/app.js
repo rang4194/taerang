@@ -542,7 +542,7 @@
 		h += '<section class="mpx-card"><h2>급여 파일 올리기</h2>';
 		h += form('procMoonsterPayrollUpload', {}, '<div class="mpx-urow"><label for="mpx-attr"><b>귀속월</b></label><input id="mpx-attr" type="month" name="attr_ym" value="' + esc(ymDash(at[1] || '')) + '" required>'
 			+ '<span class="mpx-hint">이번 지급월: ' + at.map(function (a) { return mon(a) + ' 귀속'; }).join(' · ') + ' · 올린 뒤 파일마다 바꿀 수 있음</span></div>'
-			+ '<label class="mpx-drop"><input type="file" name="payroll_files[]" accept=".xlsx" multiple required data-files><b>급여 엑셀 여러 개 끌어다 놓기 또는 눌러서 고르기</b><span data-files-label>파일 이름 "사업자번호_업체명.xlsx" 로 사업장을 알아봄 · 파일당 10MB · 100개까지</span></label>'
+			+ '<label class="mpx-drop"><input type="file" name="payroll_files[]" accept=".xlsx,.xls,.xlsm,.xlsb,.csv,.ods" multiple required data-files><b>급여 엑셀 여러 개 끌어다 놓기 또는 눌러서 고르기</b><span data-files-label>파일 이름 "사업자번호_업체명" 으로 사업장을 알아봄 · .xls 등 다른 엑셀은 자동으로 .xlsx 로 바꿈 · 파일당 10MB · 100개까지</span></label>'
 			+ '<button type="submit" class="mpx-btn is-primary">올리고 사업장 정하기</button>', 'enctype="multipart/form-data" data-busy');
 		h += '<p class="mpx-hint">읽은 값만 DB에 저장하고 원본 엑셀은 바로 지움 · 같은 사업장·귀속월을 다시 올리면 새 값으로 바뀜</p></section>';
 
@@ -1066,10 +1066,68 @@
 				f.submit();
 			}
 			if (t.matches('input[data-files]')) {
+				if (!t._mpxOk && needConvert(t.files)) { takeFiles(t, t.files); return; }
+				t._mpxOk = false;
 				var l = t.closest('label').querySelector('[data-files-label]');
 				if (l) l.textContent = t.files.length ? t.files.length + '개 고름: ' + Array.prototype.slice.call(t.files, 0, 3).map(function (x) { return x.name; }).join(', ') + (t.files.length > 3 ? ' …' : '') : '';
 			}
 		});
+		// 다른 엑셀 형식(.xls·.xlsm·.xlsb·.csv·.ods)은 올리기 전에 브라우저에서 .xlsx 로 바꿈 (SheetJS, 처음 한 번 불러옴)
+		var CONV = /\.(xls|xlsm|xlsb|csv|ods)$/i;
+		function needConvert(list) {
+			return Array.prototype.some.call(list || [], function (f) { return !/\.xlsx$/i.test(f.name); });
+		}
+		var sheetjs = null;
+		function loadSheetJS() {
+			if (window.XLSX) return Promise.resolve(window.XLSX);
+			if (sheetjs) return sheetjs;
+			sheetjs = new Promise(function (ok, no) {
+				var sc = document.createElement('script');
+				sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+				sc.onload = function () { window.XLSX ? ok(window.XLSX) : no(); };
+				sc.onerror = function () { sheetjs = null; no(); };
+				document.head.appendChild(sc);
+			});
+			return sheetjs;
+		}
+		function toXlsx(X, f) {
+			return f.arrayBuffer().then(function (buf) {
+				var wb = X.read(buf, { type: 'array', cellDates: false, raw: /\.csv$/i.test(f.name) });
+				var out = X.write(wb, { bookType: 'xlsx', type: 'array', bookSST: true });
+				return new File([out], f.name.replace(CONV, '') + '.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+			});
+		}
+		function takeFiles(inp, list) {
+			var all = Array.prototype.slice.call(list || []);
+			var keep = all.filter(function (f) { return /\.xlsx$/i.test(f.name); });
+			var conv = all.filter(function (f) { return CONV.test(f.name); });
+			var skip = all.length - keep.length - conv.length;
+			var form = inp.form;
+			var btn = form && form.querySelector('button[type=submit]');
+			var l = inp.closest('label').querySelector('[data-files-label]');
+			function done(made, failed) {
+				var dt = new DataTransfer();
+				keep.concat(made).forEach(function (f) { dt.items.add(f); });
+				inp.files = dt.files;
+				inp._mpxOk = true;
+				inp.dispatchEvent(new Event('change', { bubbles: true }));
+				if (btn) btn.disabled = false;
+				var notes = [];
+				if (made.length) notes.push(made.length + '개는 .xlsx 로 바꿔서 올림');
+				if (failed) notes.push(failed + '개는 바꾸지 못해 뺐어요 (엑셀에서 .xlsx 로 저장해 주세요)');
+				if (skip) notes.push('엑셀이 아닌 파일 ' + skip + '개는 뺐어요');
+				if (l && notes.length) l.textContent += (dt.files.length ? ' · ' : '') + notes.join(' · ');
+			}
+			if (!conv.length) { done([], 0); return; }
+			if (btn) btn.disabled = true;
+			if (l) l.textContent = conv.length + '개 파일을 .xlsx 로 바꾸는 중…';
+			loadSheetJS().then(function (X) {
+				var made = [], failed = 0;
+				return conv.reduce(function (p, f) {
+					return p.then(function () { return toXlsx(X, f).then(function (nf) { made.push(nf); }, function () { failed++; }); });
+				}, Promise.resolve()).then(function () { done(made, failed); });
+			}, function () { done([], conv.length); });
+		}
 		// 급여 엑셀 끌어다 놓기: 놓은 파일을 숨은 파일 칸에 넣음 (그냥 두면 브라우저가 파일을 열어 버림)
 		['dragenter', 'dragover'].forEach(function (ev) {
 			app.addEventListener(ev, function (e) {
@@ -1091,17 +1149,7 @@
 			var inp = d.querySelector('input[type=file]');
 			var files = e.dataTransfer && e.dataTransfer.files;
 			if (!inp || !files || !files.length) return;
-			var dt = new DataTransfer();
-			var skip = 0;
-			Array.prototype.forEach.call(files, function (f) {
-				if (/\.xlsx$/i.test(f.name)) dt.items.add(f); else skip++;
-			});
-			inp.files = dt.files;
-			inp.dispatchEvent(new Event('change', { bubbles: true }));
-			if (skip) {
-				var l = d.querySelector('[data-files-label]');
-				if (l) l.textContent += (dt.files.length ? ' · ' : '') + '.xlsx 아닌 파일 ' + skip + '개는 뺐어요 (.xls 는 엑셀에서 .xlsx 로 저장)';
-			}
+			takeFiles(inp, files);
 		});
 		// 칸 밖에 잘못 놓아도 브라우저가 파일을 열지 않게
 		['dragover', 'drop'].forEach(function (ev) {
