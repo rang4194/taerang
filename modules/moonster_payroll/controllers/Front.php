@@ -11,6 +11,8 @@ use Rhymix\Modules\Moonster_Payroll\Models\Db;
 use Rhymix\Modules\Moonster_Payroll\Models\Dict;
 use Rhymix\Modules\Moonster_Payroll\Models\Export;
 use Rhymix\Modules\Moonster_Payroll\Models\GAuth;
+use Rhymix\Modules\Moonster_Payroll\Models\Store;
+use Rhymix\Modules\Moonster_Payroll\Models\Teams;
 use Rhymix\Modules\Moonster_Payroll\Models\Job;
 use Rhymix\Modules\Moonster_Payroll\Models\Prefs;
 use Rhymix\Modules\Moonster_Payroll\Models\Sheet;
@@ -162,9 +164,14 @@ class Front extends Base
 			$screen = 'upload';
 		}
 
+		// 0.18.0: 급여 자료 DB 파일이 없으면 처음 설정 화면 (설정·내 계정 화면은 그대로)
+		if (!Store::ready() && in_array($screen, ['list', 'upload', 'detail', 'dict'], true))
+		{
+			$screen = 'setup';
+		}
 		$data = [];
 		$member_srl = (int)$logged_info->member_srl;
-		$gauth = Db::tablesReady() ? GAuth::get($member_srl) : null;
+		$gauth = Db::rxReady() ? GAuth::get($member_srl) : null;
 		$config = Config::get();
 
 		if ($screen === 'list' || $screen === 'upload' || $screen === 'detail')
@@ -217,6 +224,10 @@ class Front extends Base
 		{
 			$data['settings'] = $this->_settings($config);
 		}
+		if ($screen === 'setup')
+		{
+			$data['store'] = Store::info();
+		}
 		if ($screen === 'account')
 		{
 			$data['account'] = $this->_account($logged_info);
@@ -240,7 +251,7 @@ class Front extends Base
 		$reason = self::managerReason((int)$this->module_info->module_srl);
 		Context::set('mp_role', $is_admin ? '관리자' : (strncmp($reason, 'group:', 6) === 0 ? substr($reason, 6) : '사용자'));
 		Context::set('mp_logout', getUrl('', 'mid', $this->module_info->mid, 'act', 'dispMemberLogout'));
-		Context::set('mp_tables_ready', Db::tablesReady());
+		Context::set('mp_tables_ready', Db::rxReady());
 		Context::set('flash', $_SESSION['moonster_payroll_flash'] ?? null);
 		unset($_SESSION['moonster_payroll_flash']);
 
@@ -341,7 +352,7 @@ class Front extends Base
 	protected function _settings(object $config): array
 	{
 		$tab = (string)Context::get('tab');
-		if (!in_array($tab, ['page', 'sheet', 'access', 'saves'], true))
+		if (!in_array($tab, ['page', 'store', 'sheet', 'teams', 'access', 'saves'], true))
 		{
 			$tab = 'page';
 		}
@@ -397,6 +408,8 @@ class Front extends Base
 		}
 		return [
 			'tab' => $tab,
+			'store' => $tab === 'store' ? Store::info() : null,
+			'teams' => $tab === 'teams' ? Teams::settings() : null,
 			'saves' => $saves,
 			'saves_n' => $n,
 			'page_title' => (string)Context::get('mp_title'),
@@ -1453,6 +1466,66 @@ class Front extends Base
 	/**
 	 * 설정 저장 (관리자): 기본(제목·양식·지급일) / 구글 시트 / 권한(그룹·OAuth)
 	 */
+	/**
+	 * 급여 자료 DB 파일: 새로 만들기 / 연결 / 끊기 / 백업 / 예전 자료 옮기기 (관리자만)
+	 */
+	public function procMoonsterPayrollStore()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!$this->_isAdmin())
+		{
+			return new BaseObject(-1, '관리자만 DB 파일을 바꿀 수 있습니다.');
+		}
+		$op = (string)Context::get('op');
+		$path = trim((string)Context::get('db_path'));
+		$this->_go(['view' => 'config', 'tab' => 'store']);
+		if ($op === 'create' || $op === 'connect')
+		{
+			$err = $op === 'create' ? Store::create($path) : Store::connect($path);
+			if ($err !== '')
+			{
+				$this->_flash('danger', $err);
+				if (Context::get('from') === 'setup')
+				{
+					$this->_go([]);
+				}
+				return;
+			}
+			Sheet::clearCache();
+			Db::log('store_' . $op, '', ['path' => $path]);
+			$this->_flash('ok', $op === 'create' ? '빈 DB 파일을 만들고 연결했어요: ' . $path . ' · 설정 › 구글 시트를 확인하고 ⟳ 로 시트를 불러와 주세요' : 'DB 파일을 연결했어요: ' . $path);
+			return;
+		}
+		if ($op === 'disconnect')
+		{
+			Store::disconnect();
+			Sheet::clearCache();
+			$this->_flash('ok', 'DB 파일 연결을 끊었어요. 파일은 지우지 않았어요');
+			return;
+		}
+		try
+		{
+			if ($op === 'backup')
+			{
+				$b = Store::backup();
+				$this->_flash('ok', '백업을 만들었어요: ' . $b['path']);
+			}
+			elseif ($op === 'import')
+			{
+				$r = Store::importOld();
+				Db::log('store_import', '', $r);
+				$this->_flash('ok', '예전 자료를 옮겼어요: 사업장×귀속월 ' . $r['files'] . '개 · ' . $r['people'] . '명 · 분류 ' . $r['dict'] . '줄 · 기록 ' . $r['logs'] . '줄' . ($r['skipped'] ? ' · 이미 있어서 건너뜀 ' . $r['skipped'] . '개' : ''));
+			}
+		}
+		catch (\Exception $e)
+		{
+			$this->_flash('danger', $e->getMessage());
+		}
+	}
+
 	public function procMoonsterPayrollSaveConfig()
 	{
 		if ($error = $this->_guard())
@@ -1508,6 +1581,20 @@ class Front extends Base
 				}
 			}
 			$this->_flash('ok', lang('moonster_payroll.moonster_payroll_msg_config_saved') . ($notes ? ' · ' . implode(' · ', $notes) : ''));
+			return;
+		}
+		if ($tab === 'teams')
+		{
+			try
+			{
+				Teams::saveSettings((array)Context::getRequestVars());
+			}
+			catch (\Exception $e)
+			{
+				$this->_flash('danger', $e->getMessage());
+				return;
+			}
+			$this->_flash('ok', '팀스 연결 설정을 DB 파일에 저장했어요');
 			return;
 		}
 		if ($tab === 'sheet')
@@ -1642,7 +1729,7 @@ class Front extends Base
 		$cache = $sheet->cache();
 		$meta = $cache['meta'] ?? [];
 		$this->add('cache', self::_sheetMeta($meta, (int)($cache['fetched'] ?? 0)) + ['hash' => (string)($cache['hash'] ?? ''), 'applied' => $meta['applied'] ?? [], 'pay' => (string)($meta['pay'] ?? '')]);
-		if (!Db::tablesReady() || !GAuth::get($this->_me()))
+		if (!Db::rxReady() || !GAuth::get($this->_me()))
 		{
 			$this->add('skip', 'no_google');
 			return;
@@ -1684,7 +1771,7 @@ class Front extends Base
 		{
 			return new BaseObject(-1, '설정 › 구글 시트에서 시트 주소를 먼저 넣어 주세요.');
 		}
-		if (!Db::tablesReady() || !GAuth::get($this->_me()))
+		if (!Db::rxReady() || !GAuth::get($this->_me()))
 		{
 			$this->add('need_google', true);
 			$this->add('oauth_ready', GAuth::ready($config));

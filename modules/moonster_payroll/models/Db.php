@@ -19,48 +19,75 @@ class Db
 {
 	public const TABLES = ['moonster_payroll_file', 'moonster_payroll_person', 'moonster_payroll_dict', 'moonster_payroll_log', 'moonster_payroll_gauth'];
 
+	/** 급여 자료 DB 파일이 연결돼 있는지 (0.18.0~ 급여 자료는 라이믹스 DB가 아니라 DB 파일에) */
 	public static function tablesReady(): bool
 	{
-		$db = RxDB::getInstance();
-		foreach (self::TABLES as $t)
-		{
-			if (!$db->isTableExists($t))
-			{
-				return false;
-			}
-		}
-		return $db->isColumnExists('moonster_payroll_file', 'meta') && $db->isColumnExists('moonster_payroll_person', 'cells') && $db->isColumnExists('moonster_payroll_person', 'secret_enc');
+		return Store::ready();
+	}
+
+	/** 라이믹스 DB 쪽: 구글 계정 연결 표만 (회원 계정에 딸린 것이라 사이트에 둠) */
+	public static function rxReady(): bool
+	{
+		return RxDB::getInstance()->isTableExists('moonster_payroll_gauth');
 	}
 
 	public static function createTables(): void
 	{
 		$db = RxDB::getInstance();
-		foreach (self::TABLES as $t)
+		if (!$db->isTableExists('moonster_payroll_gauth'))
 		{
-			if (!$db->isTableExists($t))
-			{
-				$db->createTable(\RX_BASEDIR . 'modules/moonster_payroll/schemas/' . $t . '.xml');
-			}
+			$db->createTable(\RX_BASEDIR . 'modules/moonster_payroll/schemas/moonster_payroll_gauth.xml');
 		}
-		if (!$db->isColumnExists('moonster_payroll_file', 'meta'))
-		{
-			$db->addColumn('moonster_payroll_file', 'meta', 'bigtext');
-		}
-		if (!$db->isColumnExists('moonster_payroll_person', 'cells'))
-		{
-			$db->addColumn('moonster_payroll_person', 'cells', 'bigtext');
-		}
-		if (!$db->isColumnExists('moonster_payroll_person', 'secret_enc'))
-		{
-			$db->addColumn('moonster_payroll_person', 'secret_enc', 'text');
-		}
-		Dict::seed();
 	}
 
 	/**
-	 * SELECT → 객체 배열
+	 * SELECT → 객체 배열 (DB 파일)
 	 */
 	public static function all(string $sql, array $args = []): array
+	{
+		$pdo = Store::pdo();
+		if (!$pdo)
+		{
+			return [];
+		}
+		$st = $pdo->prepare($sql);
+		$st->execute(array_values($args));
+		$rows = $st->fetchAll(\PDO::FETCH_OBJ);
+		$st->closeCursor();
+		return $rows ?: [];
+	}
+
+	public static function one(string $sql, array $args = []): ?object
+	{
+		$rows = self::all($sql, $args);
+		return $rows ? $rows[0] : null;
+	}
+
+	/**
+	 * INSERT·UPDATE·DELETE (DB 파일)
+	 * @throws \Exception
+	 */
+	public static function exec(string $sql, array $args = []): void
+	{
+		$pdo = Store::pdo();
+		if (!$pdo)
+		{
+			throw new \Exception(Store::error() ?: 'DB 파일이 연결되지 않았어요');
+		}
+		try
+		{
+			$st = $pdo->prepare($sql);
+			$st->execute(array_values($args));
+			$st->closeCursor();
+		}
+		catch (\PDOException $e)
+		{
+			throw new \Exception('DB 오류: ' . $e->getMessage());
+		}
+	}
+
+	/* 라이믹스 DB (구글 연결 표 전용) */
+	public static function rxAll(string $sql, array $args = []): array
 	{
 		$stmt = RxDB::getInstance()->query($sql, $args);
 		if (!$stmt)
@@ -72,17 +99,13 @@ class Db
 		return $rows ?: [];
 	}
 
-	public static function one(string $sql, array $args = []): ?object
+	public static function rxOne(string $sql, array $args = []): ?object
 	{
-		$rows = self::all($sql, $args);
+		$rows = self::rxAll($sql, $args);
 		return $rows ? $rows[0] : null;
 	}
 
-	/**
-	 * INSERT·UPDATE·DELETE
-	 * @throws \Exception
-	 */
-	public static function exec(string $sql, array $args = []): void
+	public static function rxExec(string $sql, array $args = []): void
 	{
 		$db = RxDB::getInstance();
 		$stmt = $db->query($sql, $args);
@@ -97,7 +120,7 @@ class Db
 	{
 		if (!self::tablesReady())
 		{
-			throw new \Exception('DB 표가 준비되지 않았습니다. 관리자 페이지 › 설치된 모듈에서 이 모듈 [업데이트]를 눌러 주세요.');
+			throw new \Exception('급여 자료 DB 파일이 연결되지 않았어요. 설정 › 저장소에서 연결해 주세요. ' . Store::error());
 		}
 	}
 
@@ -139,12 +162,12 @@ class Db
 	public static function saveFile(int $member_srl, string $bizno, string $attr, string $company, string $filename, array $analysis): int
 	{
 		self::_need();
-		$db = RxDB::getInstance();
+		$db = Store::pdo();
 		$db->beginTransaction();
 		try
 		{
 			self::deleteFile($bizno, $attr);
-			$file_srl = (int)getNextSequence();
+			$file_srl = Store::seq();
 			$people = 0;
 			$pay = $ded = $net = 0;
 			$counts = [];
@@ -158,15 +181,15 @@ class Db
 					$items = $p;
 					unset($items['rrn_full'], $items['rrn'], $items['cells']);
 					self::exec('INSERT INTO moonster_payroll_person (person_srl, file_srl, income_type, row_no, emp_code, name, rrn_enc, rrn_mask, dept, `rank`, pay, ded, net, tax, attr_raw, paid_raw, items, cells, secret_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-						(int)getNextSequence(), $file_srl, (string)$type, (int)($p['row'] ?? 0),
+						Store::seq(), $file_srl, (string)$type, (int)($p['row'] ?? 0),
 						mb_substr((string)($p['code'] ?? ''), 0, 40), mb_substr((string)($p['name'] ?? ''), 0, 100),
-						$rrn !== '' ? Security::encrypt($rrn) : '', (string)($p['rrn'] ?? ''),
+						Store::seal($rrn), (string)($p['rrn'] ?? ''),
 						mb_substr((string)($p['dept'] ?? ''), 0, 100), mb_substr((string)($p['rank'] ?? ''), 0, 100),
 						(int)($p['pay'] ?? 0), (int)($p['ded'] ?? 0), (int)($p['net'] ?? 0), (int)($p['tax'] ?? 0),
 						mb_substr((string)($p['attr'] ?? ''), 0, 20), mb_substr((string)($p['paid'] ?? ''), 0, 20),
 						json_encode($items, JSON_UNESCAPED_UNICODE),
 						json_encode($plain, JSON_UNESCAPED_UNICODE),
-						$secret ? Security::encrypt(json_encode($secret, JSON_UNESCAPED_UNICODE)) : '',
+						$secret ? Store::seal(json_encode($secret, JSON_UNESCAPED_UNICODE)) : '',
 					]);
 					$people++;
 					$pay += (int)($p['pay'] ?? 0);
@@ -174,17 +197,18 @@ class Db
 					$net += (int)($p['net'] ?? 0);
 				}
 			}
-			self::exec('INSERT INTO moonster_payroll_file (file_srl, member_srl, bizno, attr_ym, company, filename, tab_counts, meta, people, pay_total, ded_total, net_total, regdate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+			$me = \Context::get('logged_info');
+			self::exec('INSERT INTO moonster_payroll_file (file_srl, member_srl, bizno, attr_ym, company, filename, tab_counts, meta, people, pay_total, ded_total, net_total, regdate, source, nick) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
 				$file_srl, $member_srl, $bizno, $attr, mb_substr($company, 0, 200), mb_substr($filename, 0, 250),
 				implode(',', $counts), json_encode(self::_meta($analysis), JSON_UNESCAPED_UNICODE),
-				$people, $pay, $ded, $net, date('YmdHis'),
+				$people, $pay, $ded, $net, date('YmdHis'), (string)($analysis['source'] ?? 'excel'), mb_substr((string)($me->nick_name ?? ''), 0, 80),
 			]);
 			$db->commit();
 			return $file_srl;
 		}
 		catch (\Throwable $e)
 		{
-			$db->rollback();
+			$db->rollBack();
 			throw $e instanceof \Exception ? $e : new \Exception($e->getMessage());
 		}
 	}
@@ -235,7 +259,7 @@ class Db
 			$cells = json_decode((string)($row->cells ?? ''), true) ?: [];
 			if (!empty($row->secret_enc))
 			{
-				$sec = json_decode((string)Security::decrypt((string)$row->secret_enc), true);
+				$sec = json_decode(Store::open((string)$row->secret_enc), true);
 				foreach (is_array($sec) ? $sec : [] as $k => $v)
 				{
 					$cells[$k] = $v;
@@ -290,8 +314,8 @@ class Db
 		{
 			return null;
 		}
-		$nick = '';
-		if ((int)$f->member_srl)
+		$nick = (string)($f->nick ?? '');
+		if ($nick === '' && (int)$f->member_srl && class_exists('MemberModel'))
 		{
 			$m = \MemberModel::getMemberInfoByMemberSrl((int)$f->member_srl);
 			$nick = (string)($m->nick_name ?? '');
@@ -344,8 +368,7 @@ class Db
 		{
 			return '';
 		}
-		$v = Security::decrypt($enc);
-		return is_string($v) ? $v : '';
+		return Store::open($enc);
 	}
 
 	/**
@@ -357,7 +380,7 @@ class Db
 		try
 		{
 			self::exec('INSERT INTO moonster_payroll_log (log_srl, member_srl, nick, action, bizno, detail, regdate) VALUES (?, ?, ?, ?, ?, ?, ?)', [
-				(int)getNextSequence(), (int)($me->member_srl ?? 0), mb_substr((string)($me->nick_name ?? ''), 0, 80),
+				Store::seq(), (int)($me->member_srl ?? 0), mb_substr((string)($me->nick_name ?? ''), 0, 80),
 				$action, substr($bizno, 0, 10), json_encode($detail, JSON_UNESCAPED_UNICODE), date('YmdHis'),
 			]);
 		}

@@ -23,7 +23,7 @@ class Base extends ModuleObject
 
 	public function checkUpdate()
 	{
-		return !Job::isProtected() || !Db::tablesReady();
+		return !Job::isProtected() || !Db::rxReady();
 	}
 
 	public function moduleUpdate()

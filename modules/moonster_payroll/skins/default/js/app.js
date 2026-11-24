@@ -1318,7 +1318,7 @@
 	/* ── 설정 (관리자) ── */
 	function renderConfig() {
 		var s = D.settings, tab = s.tab;
-		var h = '<nav class="mpx-subnav" aria-label="설정">' + [['page', '기본'], ['sheet', '구글 시트'], ['access', '권한'], ['saves', '저장 기록']].map(function (x) { return '<a class="' + (tab === x[0] ? 'is-on' : '') + '" href="' + esc(url({ view: 'config', tab: x[0] })) + '">' + x[1] + '</a>'; }).join('') + '<span class="mpx-hint">관리자만 · 수집 단어·메모 키워드·수당 항목은 메인 탭 "분류 관리"</span></nav>';
+		var h = '<nav class="mpx-subnav" aria-label="설정">' + [['page', '기본'], ['store', '저장소'], ['sheet', '구글 시트'], ['teams', '팀스 연결'], ['access', '권한'], ['saves', '저장 기록']].map(function (x) { return '<a class="' + (tab === x[0] ? 'is-on' : '') + '" href="' + esc(url({ view: 'config', tab: x[0] })) + '">' + x[1] + '</a>'; }).join('') + '<span class="mpx-hint">관리자만 · 수집 단어·메모 키워드·수당 항목은 메인 탭 "분류 관리"</span></nav>';
 		if (tab === 'page') {
 			var inner = '<div class="mpx-field"><label for="mpx-title-in">화면 제목</label><input id="mpx-title-in" type="text" name="page_title" value="' + esc(s.page_title) + '" maxlength="60"></div>';
 			inner += '<h3>사업소득 지급일 (업로드 파일에 날짜가 없을 때)</h3><div class="mpx-field is-row"><label>전달 귀속분 <input type="number" name="biz_day_prev" min="1" max="31" value="' + esc(s.biz_day_prev) + '">일</label><label>그 달 귀속분 <input type="number" name="biz_day_cur" min="1" max="31" value="' + esc(s.biz_day_cur) + '">일</label></div><p class="mpx-hint">예: 9월 귀속 10월 지급분 → 10월 ' + esc(s.biz_day_prev) + '일, 10월 귀속 → 10월 ' + esc(s.biz_day_cur) + '일 · 영수일자도 같은 날</p>';
@@ -1335,6 +1335,10 @@
 			inner2 += '<p class="mpx-hint">시트는 ⟳ 시트 업데이트하기를 누른 회원의 구글 계정으로 읽어요(서비스 계정 키 없음). 그 계정이 이 시트를 볼 수 있어야 해요 · 마감 표시는 편집 권한까지</p>';
 			inner2 += '<div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">저장</button><a class="mpx-btn" href="' + esc(url({ view: 'config', tab: 'sheet', check: 'Y' })) + '">연결 확인 (내 구글 계정으로 읽어 보기)</a></div>';
 			h += '<section class="mpx-card">' + form('procMoonsterPayrollSaveConfig', { tab: 'sheet' }, inner2) + '</section>';
+		} else if (tab === 'store') {
+			h += storeTab(s.store || {});
+		} else if (tab === 'teams') {
+			h += teamsTab(s.teams || {});
 		} else if (tab === 'saves') {
 			h += savesTab(s);
 		} else {
@@ -1348,6 +1352,61 @@
 			inner3 += '<div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">저장</button></div>';
 			h += '<section class="mpx-card">' + form('procMoonsterPayrollSaveConfig', { tab: 'access' }, inner3) + '</section>';
 		}
+		app.innerHTML = h;
+	}
+
+	/* ── 급여 자료 DB 파일 (0.18.0) ── */
+	var DB_EX = 'C:\\급여자료\\급여자료.db';
+	function bytes(n) { n = Number(n) || 0; return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B'; }
+	function storeTab(st) {
+		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>급여 자료 DB 파일</h2><span class="mpx-hint">급여·분류 관리·저장 기록·팀스 설정이 모두 이 파일 하나에 들어가요</span></div>';
+		if (!st.driver) h += '<div class="mpx-flash is-danger"><p>PHP에 SQLite(pdo_sqlite)가 꺼져 있어요. XAMPP 제어판 › Apache [Config] › php.ini 에서 <b>;extension=pdo_sqlite</b> 앞의 ; 를 지우고 Apache를 다시 켜 주세요.</p></div>';
+		h += '<div class="mpx-kv"><span>상태</span><b class="' + (st.ok ? 'mpx-okt' : 'mpx-red') + '">' + (st.ok ? '● 연결됨' : (st.path ? '● 열 수 없음' : '● 연결 안 됨')) + '</b>';
+		if (st.path) h += '<span>파일 위치</span><b><code>' + esc(st.path) + '</code></b>';
+		if (st.error) h += '<span>문제</span><b class="mpx-red">' + esc(st.error) + '</b>';
+		if (st.ok) {
+			h += '<span>크기</span><b>' + bytes(st.size) + ' · 사업장 ' + num(st.biz) + '곳 · 귀속월 ' + num(st.attrs) + '개 · 사업장×귀속월 ' + num(st.files) + '개</b>';
+			h += '<span>마지막 백업</span><b>' + (st.backup ? esc(st.backup.at) + ' · <code>' + esc(st.backup.path) + '</code>' : '아직 없음') + '</b>';
+		}
+		h += '</div>';
+		h += form('procMoonsterPayrollStore', { op: 'connect' }, '<div class="mpx-field"><label for="mpx-dbp">DB 파일 위치 (이 PC 안의 경로)</label><input id="mpx-dbp" type="text" name="db_path" value="' + esc(st.path || DB_EX) + '" required><span class="mpx-hint">다른 PC에서 받은 DB 파일은 이 PC 폴더에 복사한 뒤 위치를 적고 [연결] · 사이트 폴더(htdocs) 안은 안 돼요 · 한 번에 한 PC에서만 쓰기</span></div><div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">연결</button><button type="submit" class="mpx-btn" name="op" value="create">이 위치에 빈 DB 새로 만들기</button></div>');
+		if (st.ok) {
+			h += '<div class="mpx-actions">' + form('procMoonsterPayrollStore', { op: 'backup' }, '<button type="submit" class="mpx-btn">DB 백업 만들기</button>', 'class="mpx-inline-form"') + form('procMoonsterPayrollStore', { op: 'disconnect' }, '<button type="submit" class="mpx-btn is-danger" data-confirm="DB 파일 연결을 끊을까요? 파일은 지우지 않아요. 다시 연결할 때까지 급여 화면이 처음 설정 화면으로 바뀌어요.">연결 끊기</button>', 'class="mpx-inline-form"') + '</div><p class="mpx-hint">백업은 DB 파일과 같은 폴더의 "백업" 폴더에 시각을 붙여 만들어요</p>';
+		}
+		h += '</section>';
+		if (st.ok && st.old) {
+			h += '<section class="mpx-card"><div class="mpx-card-h"><h2>예전 자료 옮기기 (0.17 이전)</h2><span class="mpx-hint">라이믹스 DB에 남아 있는 사업장×귀속월 ' + num(st.old) + '개</span></div><p class="mpx-hint">이 DB 파일로 복사해요 · 같은 사업장·귀속월이 이미 있으면 건너뜀 · 예전 표는 지우지 않아요(옮긴 뒤 확인하고 따로 정리)</p>' + form('procMoonsterPayrollStore', { op: 'import' }, '<div class="mpx-actions"><button type="submit" class="mpx-btn" data-confirm="예전 자료를 이 DB 파일로 옮길까요?">예전 자료 옮기기</button></div>') + '</section>';
+		}
+		h += '<section class="mpx-card"><div class="mpx-card-h"><h2>이 DB에 들어 있는 것</h2></div><div class="mpx-scroll"><table class="mpx-tbl2"><thead><tr><th>무엇</th><th>어디서 옴</th><th>비고</th></tr></thead><tbody>' +
+			[['급여 자료(사람별)', '엑셀 업로드 · 팀스 가져오기', '사업장×귀속월'], ['주민번호', '급여 자료', '지금은 잠금 없이 저장 (나중에 잠금)'], ['분류 관리 (수집 단어·메모 키워드·수당)', '분류 관리 화면', ''], ['팀스 토큰·규칙', '설정 › 팀스 연결', ''], ['저장 기록', '저장할 때마다', '']].map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td class="mpx-hint">' + r[2] + '</td></tr>'; }).join('') +
+			'</tbody></table></div><p class="mpx-hint">라이믹스 DB에는 회원 계정·구글 계정 연결·이 파일 위치만 있어요 · 시트 보관본은 files/moonster_payroll 에 있어요(다음 단계에서 DB로)</p></section>';
+		h += '<div class="mpx-flash is-warn"><p>DB 파일에 주민번호가 그대로 들어 있어요. 이 PC는 BitLocker(드라이브 암호화)를 켜 두고, 백업·옮기는 USB도 같은 방법으로 보관해 주세요.</p></div>';
+		return h;
+	}
+	function teamsTab(t) {
+		if (!t.ready) return '<div class="mpx-flash is-warn"><p>먼저 설정 › 저장소에서 DB 파일을 연결해 주세요. 팀스 설정은 DB 파일에 저장돼요.</p></div>';
+		var inner = '<div class="mpx-field"><label>서버</label><div class="mpx-checks"><label><input type="radio" name="teams_server" value="prod"' + (t.server !== 'dev' ? ' checked' : '') + '>운영</label><label><input type="radio" name="teams_server" value="dev"' + (t.server === 'dev' ? ' checked' : '') + '>개발(시험)</label></div></div>';
+		inner += '<div class="mpx-field"><label for="mpx-tdev">개발 서버 주소 (개발일 때만)</label><input id="mpx-tdev" type="text" name="teams_dev_url" value="' + esc(t.dev_url) + '" placeholder="담당자에게 받은 https:// 주소"></div>';
+		inner += '<div class="mpx-field"><label for="mpx-ttok">T-7 토큰</label><input id="mpx-ttok" type="password" name="teams_token" autocomplete="new-password" placeholder="' + (t.token_saved ? '저장됨 (끝 4자리 ' + esc(t.token_tail) + ') · 바꿀 때만 입력' : '담당자에게 받은 토큰') + '">' + (t.token_saved ? '<label class="mpx-check"><input type="checkbox" name="teams_token_remove" value="Y">저장된 토큰 지우기</label>' : '') + '<span class="mpx-hint">여기에만 넣어 주세요 (채팅·메일·GitHub에 붙이지 않기) · DB 파일에 저장돼요</span></div>';
+		inner += '<h3>이미 있는 자료와 팀스 값이 다를 때</h3><p class="mpx-hint">가져와도 바로 바꾸지 않아요. 결과 창에서 체크한 것만 반영 · DB에 없으면 미리 체크 · 같으면 그대로 · 다를 때 시트 수집 칸 상태로 정해요 (반기·익월 단어 포함, 분류 관리의 상태를 따라감)</p>';
+		inner += '<div class="mpx-scroll"><table class="mpx-tbl2"><thead><tr><th>수집 칸 상태</th><th>팀스 값이 다르면</th></tr></thead><tbody>';
+		var i = 0;
+		Object.keys(t.rules || {}).forEach(function (st) {
+			inner += '<tr><td>' + badge(st, st) + '</td><td><select name="rule_' + (i++) + '" aria-label="' + esc(st) + '">' + Object.keys(t.rule_labels || {}).map(function (k) { return '<option value="' + k + '"' + (t.rules[st] === k ? ' selected' : '') + '>' + esc(t.rule_labels[k]) + '</option>'; }).join('') + '</select></td></tr>';
+		});
+		inner += '</tbody></table></div><div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">저장</button></div>';
+		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>팀스(택스앤톡) 연결</h2><span class="mpx-hint">급여대장 상세 조회(T-7)만 써요 · 팀스에 이 PC(사무실) 외부 IP가 미리 등록돼 있어야 해요</span></div>' + form('procMoonsterPayrollSaveConfig', { tab: 'teams' }, inner) + '</section>';
+		return h;
+	}
+	function renderSetup() {
+		var st = D.store || {};
+		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>급여 자료 DB 파일을 연결해 주세요</h2></div><p>이 모듈에는 급여 정보가 없어요. 자료는 이 PC의 DB 파일 하나에 담겨요.' + (st.path ? ' <b class="mpx-red">지금 설정된 파일을 열 수 없어요: ' + esc(st.error || st.path) + '</b>' : '') + '</p>';
+		if (!st.driver) h += '<div class="mpx-flash is-danger"><p>PHP에 SQLite(pdo_sqlite)가 꺼져 있어요. XAMPP 제어판 › Apache [Config] › php.ini 에서 <b>;extension=pdo_sqlite</b> 앞의 ; 를 지우고 Apache를 다시 켜 주세요.</p></div>';
+		if (!ADMIN) return h + '<p class="mpx-hint">관리자에게 DB 파일 연결을 부탁해 주세요.</p></section>';
+		h += '<div class="mpx-two">';
+		h += '<div class="mpx-box2"><b>새로 만들기 (빈 DB)</b><p class="mpx-hint">처음 쓰는 PC · 사업장·급여 자료가 하나도 없는 상태로 시작</p>' + form('procMoonsterPayrollStore', { op: 'create', from: 'setup' }, '<div class="mpx-field"><label for="mpx-db1">만들 위치</label><input id="mpx-db1" type="text" name="db_path" value="' + esc(st.path || DB_EX) + '" required></div><button type="submit" class="mpx-btn is-primary">빈 DB 만들기</button>') + '</div>';
+		h += '<div class="mpx-box2"><b>받은 DB 파일 연결하기</b><p class="mpx-hint">다른 PC에서 쓰던 DB 파일을 USB 등으로 옮겨 온 경우 · 먼저 이 PC 폴더에 복사</p>' + form('procMoonsterPayrollStore', { op: 'connect', from: 'setup' }, '<div class="mpx-field"><label for="mpx-db2">파일 위치</label><input id="mpx-db2" type="text" name="db_path" value="' + esc(st.path || DB_EX) + '" required></div><button type="submit" class="mpx-btn">연결하기</button>') + '</div>';
+		h += '</div><p class="mpx-hint">사이트 폴더(htdocs) 안에는 둘 수 없어요 · 0.17 이전에 올린 자료는 연결한 뒤 설정 › 저장소에서 옮길 수 있어요</p></section>';
 		app.innerHTML = h;
 	}
 
@@ -1526,7 +1585,7 @@
 				ver.textContent = APP_VER;
 			}
 		}
-		var R = { list: [renderList, bindList], upload: [renderUpload, bindUpload], detail: [renderDetail, bindDetail], dict: [function () { renderDict(); }, null], google: [renderGoogle, null], config: [renderConfig, null], account: [renderAccount, null] };
+		var R = { setup: [renderSetup, null], list: [renderList, bindList], upload: [renderUpload, bindUpload], detail: [renderDetail, bindDetail], dict: [function () { renderDict(); }, null], google: [renderGoogle, null], config: [renderConfig, null], account: [renderAccount, null] };
 		var r = R[SCREEN] || R.list;
 		if (SCREEN === 'dict') { bindDict(); }
 		r[0]();

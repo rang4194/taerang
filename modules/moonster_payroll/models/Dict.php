@@ -148,7 +148,7 @@ class Dict
 				$changes[] = ($o ? '고침 ' : '추가 ') . $name . ($c['value'] !== '' ? ' → ' . $c['value'] : '') . ($c['words'] !== '' ? ' (' . $c['words'] . ')' : '');
 			}
 			Db::exec('INSERT INTO moonster_payroll_dict (dict_srl, kind, name, value, tags, inc, words, list_order, member_srl, nick, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-				(int)getNextSequence(), $kind, $c['name'], $c['value'], $c['tags'], $c['inc'], $c['words'], ++$order,
+				Store::seq(), $kind, $c['name'], $c['value'], $c['tags'], $c['inc'], $c['words'], ++$order,
 				$same ? (int)$o->member_srl : $member_srl, $same ? (string)$o->nick : $nick, $same ? (string)$o->updated : date('YmdHis'),
 			]);
 		}

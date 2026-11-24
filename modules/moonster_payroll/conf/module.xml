@@ -11,6 +11,7 @@
 		<!-- 덮어쓰기 확인 (0.17.3, JSON): 이미 저장된 사업장·귀속월인지 -->
 		<action name="procMoonsterPayrollExisting" class="Controllers\Front" />
 		<action name="procMoonsterPayrollSaveConfig" class="Controllers\Front" />
+		<action name="procMoonsterPayrollStore" class="Controllers\Front" />
 		<!-- 시트 업데이트하기 (0.17.1, JSON): 뒤에서 바뀜 확인 / 내 구글 계정으로 읽고 바뀐 사업장 보기 / 고른 사업장만 반영 -->
 		<action name="procMoonsterPayrollSheetCheck" class="Controllers\Front" />
 		<action name="procMoonsterPayrollSheetDiff" class="Controllers\Front" />
