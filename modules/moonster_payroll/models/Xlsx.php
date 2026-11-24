@@ -254,6 +254,300 @@ class Xlsx
 	}
 
 	/**
+	 * 값이 들어간 범위만 보기 좋게 (양식 머리·안내문은 그대로)
+	 *  - $from~$to 행, 1~$max_col 열: 얇은 테두리 · 한 줄 걸러 연한 줄무늬 · 맞춤 · 숫자는 천 단위 쉼표
+	 *  - $kinds [열번호 => 'n'(숫자·오른쪽) | 'c'(가운데) | 'l'(왼쪽)]
+	 *  - $total_row: 굵게 + 회색 바탕 (근로 합계 줄), 0 이면 없음
+	 *  - 열 너비는 넣은 글자 길이만큼 넓힘 (좁히지는 않음) · "텍스트로 저장된 숫자" 초록 세모 숨김
+	 *
+	 * @throws \Exception
+	 */
+	public static function style(string $path, string $sheet_name, int $from, int $to, int $max_col, array $kinds, int $total_row = 0): void
+	{
+		if ($to < $from || $max_col < 1)
+		{
+			return;
+		}
+		$zip = new \ZipArchive();
+		if ($zip->open($path) !== true)
+		{
+			throw new \Exception('결과 파일을 열 수 없습니다.');
+		}
+		try
+		{
+			$paths = self::sheetPaths($zip);
+			if (!isset($paths[$sheet_name]))
+			{
+				return;
+			}
+			$sheet_path = $paths[$sheet_name];
+			$st = self::_loadXml($zip->getFromName('xl/styles.xml'));
+			$doc = self::_loadXml($zip->getFromName($sheet_path));
+			$ns = self::NS_MAIN;
+			$child = function (\DOMNode $parent, string $name) use ($ns) {
+				foreach ($parent->childNodes as $c)
+				{
+					if ($c instanceof \DOMElement && $c->localName === $name)
+					{
+						return $c;
+					}
+				}
+				return null;
+			};
+			$items = function (?\DOMElement $parent, string $name) {
+				$out = [];
+				if ($parent)
+				{
+					foreach ($parent->childNodes as $c)
+					{
+						if ($c instanceof \DOMElement && $c->localName === $name)
+						{
+							$out[] = $c;
+						}
+					}
+				}
+				return $out;
+			};
+			$root = $st->documentElement;
+			$fonts = $child($root, 'fonts');
+			$fills = $child($root, 'fills');
+			$borders = $child($root, 'borders');
+			$xfs = $child($root, 'cellXfs');
+			if (!$fonts || !$fills || !$borders || !$xfs)
+			{
+				return;
+			}
+			$add = function (\DOMElement $parent, string $name, \DOMElement $el) use ($items) {
+				$parent->appendChild($el);
+				$n = count($items($parent, $name));
+				$parent->setAttribute('count', (string)$n);
+				return $n - 1;
+			};
+			$fill = function (string $rgb) use ($st, $ns, $fills, $add) {
+				$f = $st->createElementNS($ns, 'fill');
+				$pf = $st->createElementNS($ns, 'patternFill');
+				$pf->setAttribute('patternType', 'solid');
+				$fg = $st->createElementNS($ns, 'fgColor');
+				$fg->setAttribute('rgb', $rgb);
+				$bg = $st->createElementNS($ns, 'bgColor');
+				$bg->setAttribute('indexed', '64');
+				$pf->appendChild($fg);
+				$pf->appendChild($bg);
+				$f->appendChild($pf);
+				return $add($fills, 'fill', $f);
+			};
+			$b = $st->createElementNS($ns, 'border');
+			foreach (['left', 'right', 'top', 'bottom', 'diagonal'] as $side)
+			{
+				$e = $st->createElementNS($ns, $side);
+				if ($side !== 'diagonal')
+				{
+					$e->setAttribute('style', 'thin');
+					$c = $st->createElementNS($ns, 'color');
+					$c->setAttribute('rgb', 'FFC9D1DC');
+					$e->appendChild($c);
+				}
+				$b->appendChild($e);
+			}
+			$border_id = $add($borders, 'border', $b);
+			$fill_stripe = $fill('FFF7F9FC');
+			$fill_total = $fill('FFECEFF3');
+
+			// 열마다 원래 서식(글꼴)을 바탕으로
+			$sheet_root = $doc->documentElement;
+			$cols_el = $child($sheet_root, 'cols');
+			$col_style = [];
+			$col_width = [];
+			$col_attr = [];
+			foreach ($items($cols_el, 'col') as $c)
+			{
+				for ($i = (int)$c->getAttribute('min'); $i <= (int)$c->getAttribute('max') && $i <= 16384; $i++)
+				{
+					$col_style[$i] = (int)$c->getAttribute('style');
+					$col_width[$i] = (float)$c->getAttribute('width');
+					$col_attr[$i] = $c;
+				}
+			}
+			$xf_list = $items($xfs, 'xf');
+			$font_list = $items($fonts, 'font');
+			$bold_of = [];
+			$cache = [];
+			$xf_for = function (int $col, bool $stripe, bool $total) use (&$cache, &$bold_of, $col_style, $xf_list, $font_list, $kinds, $st, $ns, $xfs, $fonts, $add, $border_id, $fill_stripe, $fill_total) {
+				$kind = $kinds[$col] ?? 'c';
+				$base = $col_style[$col] ?? 0;
+				$key = $base . '|' . $kind . '|' . ($stripe ? 1 : 0) . '|' . ($total ? 1 : 0);
+				if (isset($cache[$key]))
+				{
+					return $cache[$key];
+				}
+				$src = $xf_list[$base] ?? $xf_list[0];
+				$font_id = (int)$src->getAttribute('fontId');
+				if ($total)
+				{
+					if (!isset($bold_of[$font_id]))
+					{
+						$f = isset($font_list[$font_id]) ? $font_list[$font_id]->cloneNode(true) : $st->createElementNS($ns, 'font');
+						$bb = $st->createElementNS($ns, 'b');
+						$bb->setAttribute('val', '1');
+						$f->insertBefore($bb, $f->firstChild);
+						$bold_of[$font_id] = $add($fonts, 'font', $f);
+					}
+					$font_id = $bold_of[$font_id];
+				}
+				$xf = $st->createElementNS($ns, 'xf');
+				$xf->setAttribute('numFmtId', $kind === 'n' ? '3' : '49');
+				$xf->setAttribute('fontId', (string)$font_id);
+				$xf->setAttribute('fillId', (string)($total ? $fill_total : ($stripe ? $fill_stripe : 0)));
+				$xf->setAttribute('borderId', (string)$border_id);
+				$xf->setAttribute('xfId', '0');
+				$xf->setAttribute('applyNumberFormat', '1');
+				$xf->setAttribute('applyFont', '1');
+				$xf->setAttribute('applyFill', '1');
+				$xf->setAttribute('applyBorder', '1');
+				$xf->setAttribute('applyAlignment', '1');
+				$al = $st->createElementNS($ns, 'alignment');
+				$al->setAttribute('horizontal', $kind === 'n' ? 'right' : ($kind === 'l' ? 'left' : 'center'));
+				$al->setAttribute('vertical', 'center');
+				$xf->appendChild($al);
+				return $cache[$key] = $add($xfs, 'xf', $xf);
+			};
+
+			$sheet_data = $child($sheet_root, 'sheetData');
+			$rows = [];
+			foreach ($items($sheet_data, 'row') as $row)
+			{
+				$rows[(int)$row->getAttribute('r')] = $row;
+			}
+			$len = [];
+			for ($r = $from; $r <= $to; $r++)
+			{
+				if (!isset($rows[$r]))
+				{
+					continue;
+				}
+				$stripe = (($r - $from) % 2) === 1;
+				$total = $total_row > 0 && $r === $total_row;
+				for ($c = 1; $c <= $max_col; $c++)
+				{
+					$cell = self::_cellOf($doc, $rows[$r], $c, $r);
+					$cell->setAttribute('s', (string)$xf_for($c, $stripe, $total));
+					$text = trim($cell->textContent);
+					if ($text !== '')
+					{
+						if (($kinds[$c] ?? '') === 'n' && is_numeric($text))
+						{
+							$text = number_format((float)$text);
+						}
+						$w = 0;
+						foreach (preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) as $ch)
+						{
+							$w += strlen($ch) > 1 ? 2 : 1;
+						}
+						$len[$c] = max($len[$c] ?? 0, $w);
+					}
+				}
+			}
+
+			// 열 너비: 글자 길이만큼 넓힘 (기존보다 좁히지 않음)
+			if ($len)
+			{
+				if (!$cols_el)
+				{
+					$cols_el = $doc->createElementNS($ns, 'cols');
+					$sheet_root->insertBefore($cols_el, $sheet_data);
+				}
+				$new = [];
+				$last = max(array_merge(array_keys($col_attr), array_keys($len)));
+				for ($i = 1; $i <= $last; $i++)
+				{
+					$el = $doc->createElementNS($ns, 'col');
+					if (isset($col_attr[$i]))
+					{
+						foreach ($col_attr[$i]->attributes as $a)
+						{
+							$el->setAttribute($a->name, $a->value);
+						}
+					}
+					$el->setAttribute('min', (string)$i);
+					$el->setAttribute('max', (string)$i);
+					$width = $col_width[$i] ?? 8.43;
+					if (isset($len[$i]))
+					{
+						$width = max($width, min(60, $len[$i] * 1.15 + 2.5));
+					}
+					$el->setAttribute('width', (string)round($width, 2));
+					$el->setAttribute('customWidth', '1');
+					$new[] = $el;
+				}
+				while ($cols_el->firstChild)
+				{
+					$cols_el->removeChild($cols_el->firstChild);
+				}
+				foreach ($new as $el)
+				{
+					$cols_el->appendChild($el);
+				}
+			}
+
+			// 초록 세모(텍스트로 저장된 숫자) 숨김 · 자리 순서를 지켜 넣음
+			if (!$child($sheet_root, 'ignoredErrors'))
+			{
+				$ie = $doc->createElementNS($ns, 'ignoredErrors');
+				$e = $doc->createElementNS($ns, 'ignoredError');
+				$e->setAttribute('sqref', 'A' . $from . ':' . self::colLetter($max_col) . $to);
+				$e->setAttribute('numberStoredAsText', '1');
+				$ie->appendChild($e);
+				$after = null;
+				foreach ($sheet_root->childNodes as $c)
+				{
+					if ($c instanceof \DOMElement && in_array($c->localName, ['smartTags', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'drawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'], true))
+					{
+						$after = $c;
+						break;
+					}
+				}
+				$after ? $sheet_root->insertBefore($ie, $after) : $sheet_root->appendChild($ie);
+			}
+
+			$zip->addFromString('xl/styles.xml', $st->saveXML());
+			$zip->addFromString($sheet_path, $doc->saveXML());
+		}
+		finally
+		{
+			$zip->close();
+		}
+	}
+
+	/**
+	 * 행 안에서 열 순서를 지켜 셀을 찾거나 (없으면 빈 셀) 만든다
+	 */
+	protected static function _cellOf(\DOMDocument $doc, \DOMElement $row, int $col, int $r): \DOMElement
+	{
+		$before = null;
+		foreach ($row->childNodes as $c)
+		{
+			if (!($c instanceof \DOMElement) || $c->localName !== 'c')
+			{
+				continue;
+			}
+			[$cc] = self::parseRef($c->getAttribute('r'));
+			if ($cc === $col)
+			{
+				return $c;
+			}
+			if ($cc > $col)
+			{
+				$before = $c;
+				break;
+			}
+		}
+		$cell = $doc->createElementNS(self::NS_MAIN, 'c');
+		$cell->setAttribute('r', self::colLetter($col) . $r);
+		$before ? $row->insertBefore($cell, $before) : $row->appendChild($cell);
+		return $cell;
+	}
+
+	/**
 	 * "BC12" => [55, 12]
 	 */
 	public static function parseRef(string $ref): array

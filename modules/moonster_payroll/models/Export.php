@@ -219,6 +219,30 @@ class Export
 		{
 			@unlink($tmp);
 		}
+		// 값이 들어간 줄만 서식 (테두리·줄무늬·맞춤·쉼표·열 너비) · 실패해도 파일은 그대로 받음
+		if ($built['rows'])
+		{
+			$kinds = [];
+			foreach ($layout['cols'] as $c => $name)
+			{
+				$num = false;
+				foreach ($built['rows'] as $row)
+				{
+					$v = str_replace(',', '', (string)($row[$name] ?? ''));
+					$num = $num || ($v !== '' && is_numeric($v));
+				}
+				$kinds[$c] = $num && !self::isText($name) ? 'n' : (preg_match('/주소|소득구분|현장명/u', $name) ? 'l' : 'c');
+			}
+			$last = $layout['start'] + count($built['rows']) - 1 + ($type === 'wage' ? 1 : 0);
+			try
+			{
+				Xlsx::style($dest, $layout['sheet'], $layout['start'], $last, max(array_keys($layout['cols'])), $kinds, $type === 'wage' ? $last : 0);
+			}
+			catch (\Exception $e)
+			{
+				// 서식은 보기용이라 넘어감
+			}
+		}
 		$checks = self::verify($type, $dest, $built['expect'], $built['notes']);
 		return [
 			'path' => $dest,

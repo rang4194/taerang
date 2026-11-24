@@ -186,6 +186,10 @@ class Front extends Base
 			$data['pending'] = $this->_pendingList($job, $board);
 			$data['unknown'] = $_SESSION['moonster_payroll_unknown'] ?? [];
 			$data['unknown_attr'] = $_SESSION['moonster_payroll_unknown_attr'] ?? '';
+			$data['saves'] = array_map(function ($l) {
+				$d = json_decode((string)$l->detail, true) ?: [];
+				return ['at' => (string)$l->regdate, 'nick' => (string)$l->nick, 'bizno' => (string)$l->bizno, 'company' => (string)($d['company'] ?? ''), 'attr' => (string)($d['attr'] ?? '')];
+			}, Db::logs('save', '', 30));
 		}
 		if ($screen === 'detail')
 		{
@@ -558,7 +562,9 @@ class Front extends Base
 			$company = $target['company'];
 		}
 		$company = $company !== '' ? $company : Analyzer::formatBizno($bizno);
-		return $job->storePut($tmp, $name, $bizno, $company, $attr);
+		$analysis = $job->storePut($tmp, $name, $bizno, $company, $attr);
+		Db::log('save', $bizno, ['attr' => $attr, 'company' => $company, 'filename' => $name]);
+		return $analysis;
 	}
 
 	/**
