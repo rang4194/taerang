@@ -231,6 +231,7 @@ class Front extends Base
 		$data['colors'] = Dict::COLORS;
 		$data['statuses'] = Dict::STATUSES;
 		$data['allow_types'] = Dict::ALLOW_TYPES;
+		$data['version'] = self::_version();
 
 		Context::set('mp_screen', $screen);
 		Context::set('mp_data', $data);
@@ -1390,6 +1391,15 @@ class Front extends Base
 			'by_member' => (int)($meta['by_member'] ?? 0),
 			'by_nick' => (string)($meta['by_nick'] ?? ''),
 		];
+	}
+
+	/**
+	 * conf/info.xml 의 버전 (화면 맨 아래 표시 · app.js 버전과 다르면 경고)
+	 */
+	protected static function _version(): string
+	{
+		$xml = @simplexml_load_file(\RX_BASEDIR . 'modules/moonster_payroll/conf/info.xml');
+		return $xml ? trim((string)$xml->version) : '';
 	}
 
 	protected function _me(): int

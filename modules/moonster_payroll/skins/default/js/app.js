@@ -2,6 +2,7 @@
 (function () {
 	'use strict';
 
+	var APP_VER = '0.17.2'; // conf/info.xml 버전과 같게 (다르면 화면 맨 아래 경고)
 	var app, D, SCREEN, MID, PAY, ADMIN, BASE, GOOGLE;
 	var C = {};
 
@@ -572,11 +573,11 @@
 		h += '<p class="mpx-hint">읽은 값만 DB에 저장하고 원본 엑셀은 바로 지움 · 같은 사업장·귀속월을 다시 올리면 새 값으로 바뀜</p></section>';
 
 		if (D.pending && D.pending.length) {
-			var dl = '<datalist id="mpx-biz-list">' + rows.filter(function (r) { return !r.extra; }).map(function (r) { return '<option value="' + esc(r.bizno_fmt + ' ' + r.company) + '">'; }).join('') + '</datalist>';
+			var dl = '';
 			var inner = '<div class="mpx-ptable"><div class="mpx-ptr is-head"><span>파일</span><span>넣을 사업장 (사업자번호 업체명)</span><span>귀속월</span></div>';
 			D.pending.forEach(function (p) {
 				var note = p.value === '' ? '<b class="mpx-warn">못 찾음 · 골라 주세요</b>' : (p.how === 'name' ? '업체명으로 짐작 · 확인' : '파일 이름 번호로 찾음') + (!p.in_sheet ? ' · <b class="mpx-warn">이 지급월 시트 목록에 없음</b>' : '') + (p.replace ? ' · 이미 올린 자료를 바꿈' : '');
-				inner += '<div class="mpx-ptr"><span class="mpx-fname">' + esc(p.name) + '</span><span><input type="text" name="assign[' + p.n + ']" value="' + esc(p.value) + '" list="mpx-biz-list" placeholder="사업자번호 또는 고르기"><small>' + note + '</small></span><span><input type="month" name="attr[' + p.n + ']" value="' + esc(p.attr ? ymDash(p.attr) : '') + '"></span></div>';
+				inner += '<div class="mpx-ptr"><span class="mpx-fname">' + esc(p.name) + '</span><span><span class="mpx-combo"><input type="text" name="assign[' + p.n + ']" value="' + esc(p.value) + '" data-combo autocomplete="off" placeholder="사업자번호 또는 고르기"><span class="mpx-combo-drop" hidden></span></span><small>' + note + '</small></span><span><input type="month" name="attr[' + p.n + ']" value="' + esc(p.attr ? ymDash(p.attr) : '') + '"></span></div>';
 			});
 			inner += '</div>' + dl + '<div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">이대로 저장</button><button type="submit" name="cancel" value="Y" class="mpx-btn" formnovalidate>모두 취소</button></div>';
 			h += '<section class="mpx-card" id="mp-pending"><h2>사업장 정하기 · ' + D.pending.length + '개</h2>' + form('procMoonsterPayrollAssign', {}, inner, 'data-busy') + '</section>';
@@ -602,7 +603,59 @@
 		}
 		return h + '</section>';
 	}
+	// 사업장 고르는 칸 (검색 드롭다운: 한글 그대로 · Enter = 파란 줄 · ↑↓ · Esc 닫기 · 누르면 채움)
+	function bindCombo() {
+		var pool = function () { return (D.rows || []).filter(function (r) { return !r.extra; }); };
+		function dropOf(inp) { return inp.parentNode.querySelector('.mpx-combo-drop'); }
+		function show(inp) {
+			var d = dropOf(inp), q = inp.value.trim();
+			if (!d) return;
+			var hit = q ? pool().filter(function (r) { return hitQ(r, q) || (r.bizno_fmt + ' ' + r.company) === q; }).slice(0, 8) : [];
+			inp._sel = 0;
+			if (!q) { d.hidden = true; d.innerHTML = ''; return; }
+			d.innerHTML = hit.map(function (r, i) {
+				return '<a role="option" href="#" data-v="' + esc(r.bizno_fmt + ' ' + r.company) + '"' + (i === 0 ? ' class="is-sel"' : '') + '><b>' + esc(r.company) + '</b><span>' + esc(r.bizno_fmt) + '</span>' + obBadge(r.ob) + '</a>';
+			}).join('') + (hit.length ? '' : '<span class="mpx-drop-none">맞는 사업장이 없어요 · 시트에 없는 곳은 사업자번호 10자리를 그대로 넣어도 돼요</span>')
+				+ '<span class="mpx-drop-foot">Enter = 파란 줄로 채우기 · ↑↓ 고르기 · Esc 닫기</span>';
+			d.hidden = false;
+		}
+		function pick(inp, v) {
+			inp.value = v;
+			var d = dropOf(inp);
+			if (d) { d.hidden = true; d.innerHTML = ''; }
+		}
+		app.addEventListener('input', function (e) { if (e.target.matches('input[data-combo]')) show(e.target); });
+		app.addEventListener('focusin', function (e) { if (e.target.matches('input[data-combo]') && e.target.value && !/^[0-9]{3}-[0-9]{2}-[0-9]{5} /.test(e.target.value)) show(e.target); });
+		app.addEventListener('focusout', function (e) {
+			var t = e.target;
+			if (t.matches && t.matches('input[data-combo]')) setTimeout(function () { var d = dropOf(t); if (d && !d.contains(document.activeElement)) d.hidden = true; }, 150);
+		});
+		app.addEventListener('mousedown', function (e) {
+			var a = e.target.closest('.mpx-combo-drop a[data-v]');
+			if (!a) return;
+			e.preventDefault();
+			pick(a.closest('.mpx-combo').querySelector('input[data-combo]'), a.getAttribute('data-v'));
+		});
+		app.addEventListener('click', function (e) { if (e.target.closest('.mpx-combo-drop a')) e.preventDefault(); });
+		app.addEventListener('keydown', function (e) {
+			var inp = e.target;
+			if (!inp.matches || !inp.matches('input[data-combo]') || e.isComposing || e.keyCode === 229) return;
+			var d = dropOf(inp);
+			var opts = d && !d.hidden ? d.querySelectorAll('a[data-v]') : [];
+			if (e.key === 'Escape' && d && !d.hidden) { e.preventDefault(); e.stopPropagation(); d.hidden = true; return; }
+			if (!opts.length) { if (e.key === 'Enter') e.preventDefault(); return; }
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				inp._sel = ((inp._sel || 0) + (e.key === 'ArrowDown' ? 1 : opts.length - 1)) % opts.length;
+				opts.forEach(function (o, i) { o.classList.toggle('is-sel', i === inp._sel); });
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				pick(inp, opts[Math.min(inp._sel || 0, opts.length - 1)].getAttribute('data-v'));
+			}
+		});
+	}
 	function bindUpload() {
+		bindCombo();
 		app.addEventListener('click', function (e) {
 			var b = e.target.closest('[data-act]');
 			if (!b) return;
@@ -1132,12 +1185,17 @@
 		function loadSheetJS() {
 			if (window.XLSX) return Promise.resolve(window.XLSX);
 			if (sheetjs) return sheetjs;
+			// 모듈 안에 넣어 둔 변환 도구(js/xlsx.full.min.js)를 먼저, 안 되면 cdnjs
+			var srcs = [app.getAttribute('data-xlsx'), 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'].filter(Boolean);
 			sheetjs = new Promise(function (ok, no) {
-				var sc = document.createElement('script');
-				sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-				sc.onload = function () { window.XLSX ? ok(window.XLSX) : no(); };
-				sc.onerror = function () { sheetjs = null; no(); };
-				document.head.appendChild(sc);
+				(function next(i) {
+					if (i >= srcs.length) { sheetjs = null; no(); return; }
+					var sc = document.createElement('script');
+					sc.src = srcs[i];
+					sc.onload = function () { window.XLSX ? ok(window.XLSX) : next(i + 1); };
+					sc.onerror = function () { next(i + 1); };
+					document.head.appendChild(sc);
+				})(0);
 			});
 			return sheetjs;
 		}
@@ -1239,6 +1297,16 @@
 		BASE = app.getAttribute('data-base');
 		GOOGLE = app.getAttribute('data-google') || url({ view: 'google' });
 		C = D.colors || {};
+		var ver = document.getElementById('mpx-ver');
+		if (ver) {
+			var sv = ver.getAttribute('data-v') || '';
+			if (sv && sv !== APP_VER) {
+				ver.className += ' is-warn';
+				ver.textContent = '급여 관리 ' + sv + ' · 화면 파일(app.js)은 ' + APP_VER + ' · 서로 달라요: app.js 를 다시 올리고 files/cache 를 비운 뒤 Ctrl+F5';
+			} else {
+				ver.textContent = '급여 관리 ' + APP_VER;
+			}
+		}
 		var R = { list: [renderList, bindList], upload: [renderUpload, bindUpload], detail: [renderDetail, bindDetail], dict: [function () { renderDict(); }, null], google: [renderGoogle, null], config: [renderConfig, null], account: [renderAccount, null] };
 		var r = R[SCREEN] || R.list;
 		if (SCREEN === 'dict') { bindDict(); }

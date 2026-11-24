@@ -101,10 +101,11 @@
 	</div>
 	@endif
 
-	<div id="mpx-app" data-screen="{{ $mp_screen }}" data-mid="{{ $mid }}" data-pay="{{ $mp_pay }}" data-admin="{{ $mp_is_admin ? 'Y' : 'N' }}" data-base="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay) }}" data-google="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay, 'act', 'dispMoonsterPayrollGoogleStart', 'back_part', $mp_back['back_part'], 'back_biz', $mp_back['back_biz'], 'back_view', $mp_back['back_view']) }}">
+	<div id="mpx-app" data-xlsx="{{ \RX_BASEURL }}modules/moonster_payroll/skins/default/js/xlsx.full.min.js?v={{ $mp_data['version'] ?? '' }}" data-screen="{{ $mp_screen }}" data-mid="{{ $mid }}" data-pay="{{ $mp_pay }}" data-admin="{{ $mp_is_admin ? 'Y' : 'N' }}" data-base="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay) }}" data-google="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay, 'act', 'dispMoonsterPayrollGoogleStart', 'back_part', $mp_back['back_part'], 'back_biz', $mp_back['back_biz'], 'back_view', $mp_back['back_view']) }}">
 		<p class="mpx-loading">불러오는 중…</p>
 	</div>
 	<script type="application/json" id="mpx-data">{!! $mp_json !!}</script>
 	<div id="mpx-modal-root"></div>
+	<p class="mpx-ver" id="mpx-ver" data-v="{{ $mp_data['version'] ?? '' }}">급여 관리 {{ $mp_data['version'] ?? '' }}</p>
 	<noscript><p class="mpx-flash is-warn">이 화면은 자바스크립트가 켜져 있어야 보입니다.</p></noscript>
 </div>

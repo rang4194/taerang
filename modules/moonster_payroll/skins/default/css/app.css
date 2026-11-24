@@ -193,7 +193,7 @@ label.mpx-drop:hover,label.mpx-drop.is-over{border-color:var(--on-t);background:
 label.mpx-drop input{position:absolute;opacity:0;width:1px;height:1px}
 label.mpx-drop b{color:var(--on-t);font-size:15px}
 label.mpx-drop span{font-size:12px;color:var(--t3)}
-.mpx-ptable{display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:10px;overflow-x:auto;margin-bottom:12px}
+.mpx-ptable{display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:10px;overflow:visible;margin-bottom:12px}
 .mpx-ptr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) 160px;gap:12px;padding:10px 14px;border-bottom:1px solid #eef0f4;align-items:start;min-width:640px}
 .mpx-ptr.is-head{font-size:12px;font-weight:700;color:var(--t3);background:var(--soft)}
 .mpx-ptr > span{display:flex;flex-direction:column;gap:4px}
@@ -457,3 +457,15 @@ span.mpx-ichip{cursor:default}
 .mpx-str a{font-weight:700;font-size:13px;text-decoration:none;color:var(--on-t)!important;text-align:right}
 .mpx-x[hidden]{display:none!important}
 #mpx-q::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+.mpx-ver{margin:24px 0 8px;font-size:12px;color:var(--t3);text-align:center}
+.mpx-ver.is-warn{color:#b3261e;font-weight:700}
+.mpx-combo{position:relative;display:block}
+.mpx-combo .mpx-combo-drop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(29,35,48,.12);padding:6px;display:flex;flex-direction:column;min-width:300px}
+.mpx-combo .mpx-combo-drop[hidden]{display:none}
+.mpx-combo-drop a{display:flex;gap:10px;align-items:center;min-height:40px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--t)!important;font-size:14px}
+.mpx-combo-drop a:hover{background:var(--bg)}
+.mpx-combo-drop a.is-sel{background:#eaf1fb;box-shadow:inset 3px 0 0 var(--on-t)}
+.mpx-combo-drop a b{flex:1}
+.mpx-combo-drop a span:not(.mpx-ob){font-size:13px;color:var(--t2);font-variant-numeric:tabular-nums}
+.mpx-combo-drop .mpx-drop-none{padding:8px 10px;font-size:12px;color:var(--t3)}
+.mpx-combo-drop .mpx-drop-foot{padding:6px 10px 2px;font-size:12px;color:var(--t3);border-top:1px solid #eef0f4;margin-top:4px}
