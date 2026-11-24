@@ -2,7 +2,7 @@
 (function () {
 	'use strict';
 
-	var APP_VER = '0.17.3'; // conf/info.xml 버전과 같게 (다르면 제목 옆 버전이 빨갛게 + 경고 줄)
+	var APP_VER = '0.18.0'; // conf/info.xml 버전과 같게 (다르면 제목 옆 버전이 빨갛게 + 경고 줄)
 	var app, D, SCREEN, MID, PAY, ADMIN, BASE, GOOGLE;
 	var C = {};
 
@@ -666,6 +666,15 @@
 		}
 		h += '</section>';
 
+		// 자료 넣는 방법: 팀스 가져오기(기본) / 엑셀 업로드 · 회원별 기억
+		var mode = (D.prefs || {}).upload_mode === 'excel' ? 'excel' : 'teams';
+		var npend = (D.pending || []).length;
+		h += '<div class="mpx-useg"><div class="mpx-seg" role="tablist" aria-label="자료 넣는 방법">'
+			+ '<button type="button" role="tab" data-act="umode" data-v="teams" aria-selected="' + (mode === 'teams') + '" class="' + (mode === 'teams' ? 'is-on' : '') + '">팀스 가져오기' + teamsBadge() + '</button>'
+			+ '<button type="button" role="tab" data-act="umode" data-v="excel" aria-selected="' + (mode === 'excel') + '" class="' + (mode === 'excel' ? 'is-on' : '') + '">엑셀 업로드' + (npend ? ' <span class="mpx-cnt">사업장 정하기 ' + npend + '</span>' : '') + '</button>'
+			+ '</div><span class="mpx-hint">고른 쪽은 내 계정에 기억돼요</span></div>';
+		if (mode === 'teams') h += teamsPane();
+		if (mode === 'excel') {
 		h += '<section class="mpx-card"><h2>급여 파일 올리기</h2>';
 		h += form('procMoonsterPayrollUpload', {}, '<div class="mpx-urow"><label for="mpx-attr"><b>귀속월</b></label><input id="mpx-attr" type="month" name="attr_ym" value="' + esc(ymDash(at[1] || '')) + '" required>'
 			+ '<span class="mpx-hint">이번 지급월: ' + at.map(function (a) { return mon(a) + ' 귀속'; }).join(' · ') + ' · 올린 뒤 파일마다 바꿀 수 있음</span></div>'
@@ -681,6 +690,7 @@
 			var popen = (D.prefs || {}).pending_open !== 'N';
 			h += '<section class="mpx-card mpx-pend' + (popen ? ' is-open' : '') + '" id="mp-pending"><button type="button" class="mpx-fold" data-act="fold-pend" aria-expanded="' + popen + '"><span class="mpx-fold-a" aria-hidden="true">' + (popen ? '▾' : '▸') + '</span><h2>사업장 정하기 · ' + D.pending.length + '개</h2><span class="mpx-hint">아직 저장 안 됨 · 24시간 보관</span><span class="mpx-hint mpx-fold-h">' + (popen ? '눌러서 접기' : '눌러서 펼치기') + '</span></button><div class="mpx-pend-b"' + (popen ? '' : ' hidden') + '>' + form('procMoonsterPayrollAssign', {}, inner, 'data-busy') + '</div></section>';
 		}
+		}
 		// 다시 그려도 사업장 정하기 칸에 쓰던 값은 그대로
 		var keep = {};
 		app.querySelectorAll('#mp-pending input[name]:not([type=hidden])').forEach(function (i) { keep[i.name] = i.value; });
@@ -690,6 +700,15 @@
 		});
 	}
 	// 설정 › 저장 기록 (관리자 · 누가·언제·사업장·귀속월 · 기본 10건)
+	/* 팀스 가져오기 칸 (가져오기·결과 창은 다음 단계에서 채움) */
+	function teamsBadge() { return ''; }
+	function teamsPane() {
+		var at = attrsPrevCur();
+		var h = '<section class="mpx-card" id="mpx-teams"><div class="mpx-card-h"><h2>팀스에서 가져오기</h2><span class="mpx-hint">' + esc(mon(at[1])) + ' 지급 = ' + at.map(function (a) { return mon(a); }).join('·') + ' 귀속 · 시트 수집 칸에 글자 있는 곳만 · 팀스에서 마감된 자료만</span></div>';
+		h += '<div class="mpx-actions"><button type="button" class="mpx-btn is-primary" disabled>' + esc(mon(at[1])) + ' 지급 급여 모두 가져오기</button><span class="mpx-hint">준비 중 · 설정 › 팀스 연결에 토큰을 넣고 팀스 IP 등록이 끝나면 쓸 수 있어요</span></div>';
+		return h + '</section>';
+	}
+
 	function savesTab(s) {
 		var list = s.saves || [], n = s.saves_n || 10;
 		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>최근 저장 기록</h2><span class="mpx-hint">사업장 정하기에서 저장한 기록 · 모든 직원</span></div>';
@@ -829,6 +848,13 @@
 				D.prefs.upload_open = now ? 'N' : 'Y';
 				renderUpload();
 				call('procMoonsterPayrollSavePref', { key: 'upload_open', value: D.prefs.upload_open });
+				return;
+			}
+			if (a === 'umode') {
+				D.prefs = D.prefs || {};
+				D.prefs.upload_mode = b.getAttribute('data-v') === 'excel' ? 'excel' : 'teams';
+				renderUpload();
+				call('procMoonsterPayrollSavePref', { key: 'upload_mode', value: D.prefs.upload_mode });
 				return;
 			}
 			if (a === 'fold-pend') {

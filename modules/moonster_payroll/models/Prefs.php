@@ -7,6 +7,7 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
  *  - detail_form : 상세 화면 양식 'card'(기존 양식) / 'table'(팀스 양식)
  *  - upload_open : 업로드 화면 "귀속월별 업로드 현황" 펼침 Y/N
  *  - pending_open : 업로드 화면 "사업장 정하기" 펼침 Y/N
+ *  - upload_mode : 업로드 화면 자료 넣는 방법 'teams'(팀스 가져오기) / 'excel'(엑셀 업로드)
  */
 class Prefs
 {
@@ -14,6 +15,7 @@ class Prefs
 		'detail_form' => ['card', 'table'],
 		'upload_open' => ['N', 'Y'],
 		'pending_open' => ['Y', 'N'],
+		'upload_mode' => ['teams', 'excel'],
 	];
 
 	protected static function _file(int $member_srl): string
