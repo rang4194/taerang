@@ -534,3 +534,19 @@ span.mpx-ichip{cursor:default}
 .mpx-saves2 .mpx-scroll{margin-top:8px}
 .mpx-src{border-radius:6px;font-size:12px;font-weight:700;padding:0 6px}
 .mpx-src.is-t{background:#efe8fb;color:#5a3d99}.mpx-src.is-x{background:#e3f4e8;color:#1d6b3a}
+/* 0.18.0 3. 저장 자료 */
+.mpx-svf{display:grid;gap:10px;margin:6px 0 4px}
+.mpx-svl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.mpx-svl > span:first-child{min-width:78px;font-size:13px;font-weight:700;color:var(--t2)}
+.mpx-svr{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mpx-svr input[type=month]{min-height:34px;padding:0 8px;border:1px solid var(--line);border-radius:8px;font-family:inherit}
+.mpx-svmore > summary{cursor:pointer;font-weight:700;font-size:13px;color:var(--t2);padding:4px 0}
+.mpx-svmore[open]{display:grid;gap:10px}
+.mpx-svbar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:8px 0}
+.mpx-tgs{display:inline-flex;flex-wrap:wrap;gap:6px}
+.mpx-tg{min-height:30px;padding:0 11px;border:1px solid var(--line);background:#fff;color:var(--t3);border-radius:999px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer}
+.mpx-tg.is-on{background:var(--on-bg);border-color:var(--on-line);color:var(--on-t);font-weight:700}
+.mpx-svdel{top:40px}
+.mpx-svdel button{border:0;background:none;text-align:left;padding:9px 10px;border-radius:6px;font-family:inherit;font-size:14px;cursor:pointer;color:var(--t)}
+.mpx-svdel button:hover{background:var(--bg)}
+.mpx-svdel button[disabled]{color:var(--t3);cursor:default}

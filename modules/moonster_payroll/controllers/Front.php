@@ -148,7 +148,7 @@ class Front extends Base
 		$this->_pageClass();
 		$is_admin = $this->_isAdmin();
 		$view = (string)Context::get('view');
-		$part = Context::get('part') === 'upload' ? 'upload' : 'list';
+		$part = in_array(Context::get('part'), ['upload', 'saved'], true) ? (string)Context::get('part') : 'list';
 		$bizno = preg_replace('/[^0-9]/', '', (string)Context::get('biz'));
 		$screen = 'list';
 		if ($bizno !== '')
@@ -159,13 +159,13 @@ class Front extends Base
 		{
 			$screen = $view;
 		}
-		elseif ($part === 'upload')
+		elseif ($part === 'upload' || $part === 'saved')
 		{
-			$screen = 'upload';
+			$screen = $part;
 		}
 
 		// 0.18.0: 급여 자료 DB 파일이 없으면 처음 설정 화면 (설정·내 계정 화면은 그대로)
-		if (!Store::ready() && in_array($screen, ['list', 'upload', 'detail', 'dict'], true))
+		if (!Store::ready() && in_array($screen, ['list', 'upload', 'detail', 'dict', 'saved'], true))
 		{
 			$screen = 'setup';
 		}
@@ -223,6 +223,10 @@ class Front extends Base
 		if ($screen === 'config')
 		{
 			$data['settings'] = $this->_settings($config);
+		}
+		if ($screen === 'saved')
+		{
+			$data['saved'] = ['from' => $this->pay, 'to' => $this->pay, 'rows' => $this->_savedRows($this->pay, $this->pay), 'types' => Export::LABELS, 'blocked' => Export::BLOCKED];
 		}
 		if ($screen === 'setup')
 		{
@@ -1524,6 +1528,212 @@ class Front extends Base
 		}
 	}
 
+
+	/* ── 0.18.0 3. 저장 자료 ── */
+
+	/**
+	 * 신고월(=지급월) 범위의 저장 자료 줄: 사업장 × 귀속월 × 소득
+	 *  - 그 신고월 시트 블록의 수집 칸에 글자가 있는 귀속월만 (당월·익월 겹치지 않게)
+	 *  - 시트에 없는 사업장·시트를 못 읽은 달은 신고월과 같은 귀속월만
+	 */
+	protected function _savedRows(string $from, string $to): array
+	{
+		$pays = [];
+		[$y, $m] = [(int)substr($from, 0, 4), (int)substr($from, 4)];
+		while (count($pays) < 24)
+		{
+			$p = sprintf('%04d%02d', $y, $m);
+			$pays[] = $p;
+			if ($p >= $to)
+			{
+				break;
+			}
+			[$y, $m] = Sheet::shiftMonth($y, $m, 1);
+		}
+		$attrs = [];
+		foreach ($pays as $p)
+		{
+			foreach (Sheet::attrsForPay($p) as $a)
+			{
+				$attrs[$a] = true;
+			}
+		}
+		$agg = Db::savedAgg(array_keys($attrs));
+		$out = [];
+		foreach ($pays as $p)
+		{
+			$board = Board::list($p);
+			foreach ($board['rows'] as $row)
+			{
+				foreach ($board['attrs'] as $a)
+				{
+					$f = $agg[$a][$row['bizno']] ?? null;
+					if (!$f)
+					{
+						continue;
+					}
+					$cell = null;
+					foreach ($row['cells'] as $c)
+					{
+						if ($c['attr'] === $a)
+						{
+							$cell = $c;
+						}
+					}
+					$in = $cell && $cell['word'] !== '';
+					if (!$in && !(($row['extra'] || !$row['cells']) && $a === $p))
+					{
+						continue;
+					}
+					$types = $f['types'] ?: ['' => ['n' => 0, 'pay' => 0, 'tax' => 0]];
+					foreach ($types as $t => $v)
+					{
+						$out[] = [
+							'pay' => $p, 'bizno' => $row['bizno'], 'bizno_fmt' => $row['bizno_fmt'],
+							'company' => !empty($row['extra']) ? ($f['company'] ?: $row['company']) : $row['company'],
+							'ob' => $row['ob'], 'extra' => !empty($row['extra']),
+							'word' => $cell['word'] ?? '', 'status' => $cell['status'] ?? '',
+							'attr' => $a, 'type' => (string)$t, 'n' => $v['n'], 'amt' => $v['pay'], 'tax' => $v['tax'],
+							'src' => $f['source'], 'at' => $f['regdate'],
+						];
+					}
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** 신고월 범위 받기 (YYYY-MM 두 개, 24달까지) */
+	protected function _savedRange(): ?array
+	{
+		$from = self::_ym((string)Context::get('from')) ?? $this->pay;
+		$to = self::_ym((string)Context::get('to')) ?? $from;
+		if ($to < $from)
+		{
+			[$from, $to] = [$to, $from];
+		}
+		return [$from, $to];
+	}
+
+	public function procMoonsterPayrollSavedData()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		[$from, $to] = $this->_savedRange();
+		$this->add('from', $from);
+		$this->add('to', $to);
+		$this->add('rows', $this->_savedRows($from, $to));
+	}
+
+	/**
+	 * 한 파일로 받기: 고른 조건의 줄을 표 하나로 (지급월·소득·사업자번호·사업장·귀속월·인원·지급액·소득세)
+	 */
+	public function procMoonsterPayrollSavedExport()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		[$from, $to] = $this->_savedRange();
+		$pick = function ($name) {
+			$v = trim((string)Context::get($name));
+			return $v === '' ? null : array_flip(explode(',', $v));
+		};
+		$types = $pick('types');
+		$words = $pick('statuses');
+		$obs = $pick('obs');
+		$rows = [];
+		$biz = [];
+		$tseen = [];
+		foreach ($this->_savedRows($from, $to) as $r)
+		{
+			if (($types !== null && !isset($types[$r['type']])) || ($words !== null && !isset($words[$r['status'] !== '' ? $r['status'] : '기타'])) || ($obs !== null && !isset($obs[$r['ob'] !== '' ? $r['ob'] : '기타'])))
+			{
+				continue;
+			}
+			$biz[$r['bizno']] = true;
+			$tseen[$r['type']] = true;
+			$rows[] = [(int)substr($r['pay'], 4) . '월', Export::LABELS[$r['type']] ?? '-', $r['bizno'], $r['company'], substr($r['attr'], 0, 4) . '-' . substr($r['attr'], 4), $r['n'], $r['amt'], $r['tax']];
+		}
+		if (!$rows)
+		{
+			return new BaseObject(-1, '고른 조건에 맞는 저장 자료가 없어요.');
+		}
+		$same_year = substr($from, 0, 4) === substr($to, 0, 4);
+		$label = $from === $to ? (int)substr($from, 4) . '월' : ($same_year ? (int)substr($from, 4) . '~' . (int)substr($to, 4) . '월' : substr($from, 2, 2) . '년' . (int)substr($from, 4) . '월~' . substr($to, 2, 2) . '년' . (int)substr($to, 4) . '월');
+		$tnames = [];
+		foreach (Export::LABELS as $k => $v)
+		{
+			if (isset($tseen[$k]))
+			{
+				$tnames[] = mb_substr($v, 0, 2);
+			}
+		}
+		$filename = $label . ' 급여자료_' . count($biz) . '곳_' . implode('·', $tnames) . '.xlsx';
+		$job = $this->_job();
+		$token = bin2hex(random_bytes(12));
+		$dest = $job->dir('exports/') . $token . '.xlsx';
+		try
+		{
+			Xlsx::writeSimple($dest, '전체', ['지급월', '소득', '사업자번호', '사업장', '귀속월', '인원', '지급액', '소득세'], $rows, [5, 6, 7]);
+		}
+		catch (\Exception $e)
+		{
+			@unlink($dest);
+			return new BaseObject(-1, $e->getMessage());
+		}
+		$_SESSION['moonster_payroll_exports'][$token] = ['path' => $dest, 'filename' => $filename, 'ok' => true, 'checks' => [], 'bizno' => '', 'type' => 'all', 'attrs' => [], 'time' => time()];
+		Db::log('saved_export', '', ['from' => $from, 'to' => $to, 'rows' => count($rows), 'biz' => count($biz), 'filename' => $filename]);
+		$this->add('filename', $filename);
+		$this->add('url', $this->_url(['act' => 'dispMoonsterPayrollDownload', 'token' => $token]));
+	}
+
+	/**
+	 * 저장 자료 지우기: items = "사업자번호:귀속월,..." (고른 것 / 이 달 전체 / 해지 사업장 모두 화면에서 골라 보냄)
+	 */
+	public function procMoonsterPayrollSavedDelete()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		$done = [];
+		foreach (array_unique(array_filter(explode(',', (string)Context::get('items')))) as $it)
+		{
+			[$b, $a] = array_pad(explode(':', $it, 2), 2, '');
+			$b = preg_replace('/[^0-9]/', '', $b);
+			$a = self::_ym($a) ?? '';
+			if (strlen($b) !== 10 || $a === '' || count($done) >= 1000)
+			{
+				continue;
+			}
+			$f = Db::getFile($b, $a);
+			if ($f)
+			{
+				Db::deleteFile($b, $a);
+				$done[] = ['bizno' => $b, 'company' => (string)$f->company, 'attr' => $a, 'people' => (int)$f->people];
+			}
+		}
+		if ($done)
+		{
+			Db::log('saved_delete', '', ['why' => mb_substr((string)Context::get('why'), 0, 20), 'items' => $done]);
+		}
+		$this->add('deleted', count($done));
+	}
 	public function procMoonsterPayrollSaveConfig()
 	{
 		if ($error = $this->_guard())

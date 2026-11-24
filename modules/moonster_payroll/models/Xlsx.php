@@ -709,4 +709,63 @@ class Xlsx
 		}
 		return $doc;
 	}
+
+	/**
+	 * 0.18.0 표 하나짜리 새 xlsx (저장 자료 › 한 파일로 받기). 숫자 칸은 숫자, 나머지는 글자
+	 * @param array $head 머리 줄 글자들
+	 * @param array $rows 줄들 (값 배열)
+	 * @param array $num_cols 숫자로 쓸 열 번호(0부터)
+	 */
+	public static function writeSimple(string $dest, string $sheet_name, array $head, array $rows, array $num_cols = []): void
+	{
+		if (!class_exists('\\ZipArchive'))
+		{
+			throw new \Exception('서버에 ZipArchive 가 없어 엑셀을 만들 수 없습니다.');
+		}
+		$x = function ($v) { return htmlspecialchars(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string)$v), ENT_XML1 | ENT_QUOTES, 'UTF-8'); };
+		$data = '';
+		$all = array_merge([$head], $rows);
+		foreach ($all as $ri => $row)
+		{
+			$r = $ri + 1;
+			$data .= '<row r="' . $r . '">';
+			foreach (array_values($row) as $ci => $v)
+			{
+				$ref = self::colLetter($ci + 1) . $r;
+				if ($ri > 0 && in_array($ci, $num_cols, true) && is_numeric($v))
+				{
+					$data .= '<c r="' . $ref . '" s="2"><v>' . (0 + $v) . '</v></c>';
+				}
+				else
+				{
+					$data .= '<c r="' . $ref . '" t="inlineStr"' . ($ri === 0 ? ' s="1"' : '') . '><is><t xml:space="preserve">' . $x($v) . '</t></is></c>';
+				}
+			}
+			$data .= '</row>';
+		}
+		$cols = '<cols>';
+		foreach (array_values($head) as $ci => $h)
+		{
+			$cols .= '<col min="' . ($ci + 1) . '" max="' . ($ci + 1) . '" width="' . (in_array($ci, $num_cols, true) ? 14 : max(10, min(36, mb_strwidth((string)$h) + 6))) . '" customWidth="1"/>';
+		}
+		$cols .= '</cols>';
+		$sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="' . self::NS_MAIN . '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' . $cols . '<sheetData>' . $data . '</sheetData></worksheet>';
+		$styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="' . self::NS_MAIN . '"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0"/></numFmts>'
+			. '<fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts>'
+			. '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF1F6"/></patternFill></fill></fills>'
+			. '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+			. '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>';
+		$zip = new \ZipArchive();
+		if ($zip->open($dest, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true)
+		{
+			throw new \Exception('엑셀 파일을 만들지 못했습니다.');
+		}
+		$zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+		$zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' . self::NS_PKG_REL . '"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+		$zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="' . self::NS_MAIN . '" xmlns:r="' . self::NS_REL . '"><sheets><sheet name="' . $x(mb_substr($sheet_name, 0, 31)) . '" sheetId="1" r:id="rId1"/></sheets></workbook>');
+		$zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' . self::NS_PKG_REL . '"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+		$zip->addFromString('xl/worksheets/sheet1.xml', $sheet);
+		$zip->addFromString('xl/styles.xml', $styles);
+		$zip->close();
+	}
 }

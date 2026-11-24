@@ -12,6 +12,9 @@
 		<action name="procMoonsterPayrollExisting" class="Controllers\Front" />
 		<action name="procMoonsterPayrollSaveConfig" class="Controllers\Front" />
 		<action name="procMoonsterPayrollStore" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSavedData" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSavedExport" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSavedDelete" class="Controllers\Front" />
 		<!-- 시트 업데이트하기 (0.17.1, JSON): 뒤에서 바뀜 확인 / 내 구글 계정으로 읽고 바뀐 사업장 보기 / 고른 사업장만 반영 -->
 		<action name="procMoonsterPayrollSheetCheck" class="Controllers\Front" />
 		<action name="procMoonsterPayrollSheetDiff" class="Controllers\Front" />

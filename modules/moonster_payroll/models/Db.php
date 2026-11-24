@@ -435,6 +435,37 @@ class Db
 		return $out;
 	}
 
+	/**
+	 * 0.18.0 저장 자료: 귀속월들의 사업장 × 소득 묶음
+	 * @return array [귀속월 => [사업자번호 => ['company','source','regdate','nick','types' => [소득 => ['n','pay','tax']]]]]
+	 */
+	public static function savedAgg(array $attrs): array
+	{
+		$out = [];
+		if (!$attrs || !self::tablesReady())
+		{
+			return $out;
+		}
+		$in = implode(',', array_fill(0, count($attrs), '?'));
+		$sql = 'SELECT f.file_srl, f.bizno, f.attr_ym, f.company, f.source, f.regdate, f.nick, p.income_type, COUNT(p.person_srl) AS n, SUM(p.pay) AS pay, SUM(p.tax) AS tax'
+			. ' FROM moonster_payroll_file f LEFT JOIN moonster_payroll_person p ON p.file_srl = f.file_srl'
+			. ' WHERE f.attr_ym IN (' . $in . ') GROUP BY f.file_srl, p.income_type ORDER BY f.regdate';
+		foreach (self::all($sql, array_values($attrs)) as $r)
+		{
+			$a = (string)$r->attr_ym;
+			$b = (string)$r->bizno;
+			if (!isset($out[$a][$b]) || $out[$a][$b]['file_srl'] !== (int)$r->file_srl)
+			{
+				$out[$a][$b] = ['file_srl' => (int)$r->file_srl, 'company' => (string)$r->company, 'source' => (string)($r->source ?? 'excel'), 'regdate' => (string)$r->regdate, 'nick' => (string)($r->nick ?? ''), 'types' => []];
+			}
+			if ((string)$r->income_type !== '')
+			{
+				$out[$a][$b]['types'][(string)$r->income_type] = ['n' => (int)$r->n, 'pay' => (int)$r->pay, 'tax' => (int)$r->tax];
+			}
+		}
+		return $out;
+	}
+
 	public static function logs(string $action = '', string $bizno = '', int $limit = 50): array
 	{
 		if (!self::tablesReady())

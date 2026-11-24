@@ -50,16 +50,17 @@ class Export
 	}
 
 	/**
-	 * 받을 파일 이름: 사업자번호_사업자명_월_소득구분.xlsx
+	 * 받을 파일 이름 (0.18.0): 사업자번호_사업장명_N월신고_(합산|당월|익월)_소득.xlsx
+	 *  - 귀속월이 둘 이상이면 합산, 하나면 지급월과 같을 때 당월 아니면 익월
 	 */
-	public static function fileName(string $bizno, string $company, array $attrs, string $type): string
+	public static function fileName(string $bizno, string $company, array $attrs, string $type, string $pay = ''): string
 	{
 		sort($attrs);
-		$months = array_map(function ($a) { return (int)substr($a, 4) . '월'; }, $attrs);
-		$label = count($months) > 1 ? (int)substr($attrs[0], 4) . '~' . end($months) : $months[0];
+		$pay = $pay !== '' ? $pay : (string)end($attrs);
+		$kind = count($attrs) > 1 ? '합산' : ($attrs[0] === $pay ? '당월' : '익월');
 		$company = trim(preg_replace('/[\\\\\/:*?"<>|\x00-\x1f]+/u', '', $company));
 		$company = preg_replace('/\s+/u', ' ', $company);
-		return preg_replace('/[^0-9]/', '', $bizno) . '_' . ($company !== '' ? $company : '사업장') . '_' . $label . '_' . self::LABELS[$type] . '.xlsx';
+		return preg_replace('/[^0-9]/', '', $bizno) . '_' . ($company !== '' ? $company : '사업장') . '_' . (int)substr($pay, 4) . '월신고_' . $kind . '_' . self::LABELS[$type] . '.xlsx';
 	}
 
 	/**
@@ -109,11 +110,11 @@ class Export
 				if ($type === 'biz')
 				{
 					$date = self::bizDate((string)$attr, $pay, $day_prev, $day_cur);
-					// 귀속년월은 저장한 귀속월로 늘 덮음 (합산 줄 구분) · 지급일은 파일에 있으면 그대로
+					// 귀속년월은 저장한 귀속월로 늘 덮음 (합산 줄 구분) · 지급일은 파일에 있으면 그대로, 합산 파일이면 늘 규칙 날짜 (0.18.0)
 					foreach (['귀속년월' => (string)$attr, '지급년월일' => $date, '영수일자' => $date] as $h => $fill)
 					{
 						$name = $tpl_norm[$h] ?? null;
-						if ($name !== null && ($h === '귀속년월' || trim($out[$name] ?? '') === ''))
+						if ($name !== null && ($h === '귀속년월' || count($sets) > 1 || trim($out[$name] ?? '') === ''))
 						{
 							$out[$name] = $fill;
 						}
@@ -246,7 +247,7 @@ class Export
 		$checks = self::verify($type, $dest, $built['expect'], $built['notes']);
 		return [
 			'path' => $dest,
-			'filename' => self::fileName($bizno, $company, array_keys($sets), $type),
+			'filename' => self::fileName($bizno, $company, array_keys($sets), $type, $pay),
 			'checks' => $checks,
 			'ok' => !array_filter($checks, function ($c) { return !$c['ok']; }),
 		];

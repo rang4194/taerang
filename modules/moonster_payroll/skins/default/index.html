@@ -5,23 +5,23 @@
 {{-- 화면 몸통은 js/app.js 가 아래 자료(mp-data)로 그림. 여기는 머리·탭·알림만 --}}
 @php
 	$mp_m = (int)substr($mp_pay_raw, 4, 2);
-	$mp_nav = in_array($mp_screen, ['list', 'upload', 'dict'], true) ? $mp_screen : '';
+	$mp_nav = in_array($mp_screen, ['list', 'upload', 'saved', 'dict'], true) ? $mp_screen : '';
 @endphp
 
 <div class="mpx" id="moonster-payroll">
 	@php
 		$mp_me = $mp_data['me'];
 		$mp_sync = in_array($mp_screen, ['list', 'upload', 'detail'], true) && $mp_me['sheet_ready'];
-		$mp_back = ['back_part' => $mp_screen === 'upload' ? 'upload' : '', 'back_biz' => $mp_screen === 'detail' ? $mp_data['detail']['bizno'] : '', 'back_view' => in_array($mp_screen, ['dict', 'google', 'account', 'config'], true) ? $mp_screen : ''];
+		$mp_back = ['back_part' => in_array($mp_screen, ['upload', 'saved'], true) ? $mp_screen : '', 'back_biz' => $mp_screen === 'detail' ? $mp_data['detail']['bizno'] : '', 'back_view' => in_array($mp_screen, ['dict', 'google', 'account', 'config'], true) ? $mp_screen : ''];
 	@endphp
 	<header class="mpx-top">
 		<div class="mpx-top-l">
 			<h1 class="mpx-title"><a href="@url(['mid' => $mid, 'pay' => $mp_pay])">{{ $mp_title }}</a></h1>
 			<span class="mpx-ver" id="mpx-ver" data-v="{{ $mp_data['version'] ?? '' }}" title="급여 관리 모듈 버전">{{ $mp_data['version'] ?? '' }}</span>
-			@if (in_array($mp_screen, ['list', 'upload', 'detail'], true))
+			@if (in_array($mp_screen, ['list', 'upload', 'detail', 'saved'], true))
 			<form action="./" method="get" class="mpx-pay">
 				<input type="hidden" name="mid" value="{{ $mid }}" />
-				@if ($mp_screen === 'upload')<input type="hidden" name="part" value="upload" />@endif
+				@if ($mp_screen === 'upload' || $mp_screen === 'saved')<input type="hidden" name="part" value="{{ $mp_screen }}" />@endif
 				@if ($mp_screen === 'detail')<input type="hidden" name="biz" value="{{ $mp_data['detail']['bizno'] }}" />@endif
 				<label for="mpx-pay">지급월</label>
 				<input id="mpx-pay" type="month" name="pay" value="{{ $mp_pay }}" min="2020-01" max="2099-12" required data-mpx-autosubmit />
@@ -82,6 +82,7 @@
 	<nav class="mpx-nav" aria-label="화면">
 		<a @class(['is-on' => $mp_nav === 'list']) href="@url(['mid' => $mid, 'pay' => $mp_pay])" @if ($mp_nav === 'list') aria-current="page" @endif>1. 사업장 현황</a>
 		<a @class(['is-on' => $mp_nav === 'upload']) href="@url(['mid' => $mid, 'pay' => $mp_pay, 'part' => 'upload'])" @if ($mp_nav === 'upload') aria-current="page" @endif>2. 급여 파일 업로드</a>
+		<a @class(['is-on' => $mp_nav === 'saved']) href="@url(['mid' => $mid, 'pay' => $mp_pay, 'part' => 'saved'])" @if ($mp_nav === 'saved') aria-current="page" @endif>3. 저장 자료</a>
 		<a @class(['is-on' => $mp_nav === 'dict', 'is-side' => true]) href="@url(['mid' => $mid, 'pay' => $mp_pay, 'view' => 'dict'])" @if ($mp_nav === 'dict') aria-current="page" @endif>분류 관리</a>
 	</nav>
 
