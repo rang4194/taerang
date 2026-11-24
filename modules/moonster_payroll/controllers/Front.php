@@ -284,7 +284,7 @@ class Front extends Base
 		$out = [];
 		if ($tab === 'word')
 		{
-			$board = Board::list($this->pay, false, true);
+			$board = Board::list($this->pay);
 			foreach ($board['rows'] as $r)
 			{
 				foreach ($r['cells'] as $c)
@@ -514,7 +514,7 @@ class Front extends Base
 	protected function _targetMap(): array
 	{
 		$map = [];
-		foreach (Board::list($this->pay, false, true)['rows'] as $row)
+		foreach (Board::list($this->pay)['rows'] as $row)
 		{
 			$map[$row['bizno']] = $row;
 		}
@@ -937,7 +937,7 @@ class Front extends Base
 		{
 			return new BaseObject(-1, '저장된 ' . Export::LABELS[$type] . ' 자료가 없습니다.');
 		}
-		$row = Board::findRow(Board::list($this->pay, false, true), $bizno);
+		$row = Board::findRow(Board::list($this->pay), $bizno);
 		if ($row && empty($row['extra']))
 		{
 			$company = $row['company'];
