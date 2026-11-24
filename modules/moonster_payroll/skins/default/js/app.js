@@ -583,7 +583,6 @@
 			var popen = (D.prefs || {}).pending_open !== 'N';
 			h += '<section class="mpx-card mpx-pend' + (popen ? ' is-open' : '') + '" id="mp-pending"><button type="button" class="mpx-fold" data-act="fold-pend" aria-expanded="' + popen + '"><span class="mpx-fold-a" aria-hidden="true">' + (popen ? '▾' : '▸') + '</span><h2>사업장 정하기 · ' + D.pending.length + '개</h2><span class="mpx-hint">아직 저장 안 됨 · 24시간 보관</span><span class="mpx-hint mpx-fold-h">' + (popen ? '눌러서 접기' : '눌러서 펼치기') + '</span></button><div class="mpx-pend-b"' + (popen ? '' : ' hidden') + '>' + form('procMoonsterPayrollAssign', {}, inner, 'data-busy') + '</div></section>';
 		}
-		h += savesSection();
 		// 다시 그려도 사업장 정하기 칸에 쓰던 값은 그대로
 		var keep = {};
 		app.querySelectorAll('#mp-pending input[name]').forEach(function (i) { keep[i.name] = i.value; });
@@ -592,21 +591,20 @@
 			if (keep.hasOwnProperty(i.name)) { i.value = keep[i.name]; var x = i.closest('.mpx-combo'); x = x && x.querySelector('[data-combo-clear]'); if (x) x.hidden = !i.value; }
 		});
 	}
-	// 최근 저장 기록 (누가·언제·사업장·귀속월 + 상세 보기)
-	function savesSection() {
-		if (!ADMIN || !D.saves) return '';
-		var list = D.saves;
-		var open = (D.prefs || {}).saves_open === 'Y';
-		var h = '<section class="mpx-card mpx-saves' + (open ? ' is-open' : '') + '"><button type="button" class="mpx-fold" data-act="fold-saves" aria-expanded="' + open + '"><span class="mpx-fold-a" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><h2>최근 저장 기록</h2><span class="mpx-hint">관리자만 · 최근 ' + list.length + '건</span><span class="mpx-hint mpx-fold-h">' + (open ? '눌러서 접기' : '눌러서 펼치기') + '</span></button>';
-		if (open) {
-			if (!list.length) h += '<p class="mpx-empty">아직 저장한 기록이 없어요</p>';
-			else {
-				h += '<div class="mpx-slist">';
-				list.forEach(function (x) {
-					h += '<a href="' + esc(detailUrl(x.bizno)) + '"><span class="mpx-num">' + esc(dt(x.at).slice(5)) + '</span><span>' + esc(x.nick || '-') + '</span><b>' + esc(x.company || x.bizno) + (x.attr ? ' · ' + esc(mon(x.attr)) : '') + '</b><span aria-hidden="true">›</span></a>';
-				});
-				h += '</div>';
-			}
+	// 설정 › 저장 기록 (관리자 · 누가·언제·사업장·귀속월 · 기본 10건)
+	function savesTab(s) {
+		var list = s.saves || [], n = s.saves_n || 10;
+		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>최근 저장 기록</h2><span class="mpx-hint">사업장 정하기에서 저장한 기록 · 모든 직원</span></div>';
+		h += '<div class="mpx-seg-n" role="group" aria-label="보는 개수"><span class="mpx-hint">보기</span>' + [10, 50, 100, 500, 1000].map(function (k) {
+			return '<a class="' + (k === n ? 'is-on' : '') + '" href="' + esc(url({ view: 'config', tab: 'saves', n: k })) + '">' + k + '건</a>';
+		}).join('') + '</div>';
+		if (!list.length) h += '<p class="mpx-empty">아직 저장한 기록이 없어요</p>';
+		else {
+			h += '<div class="mpx-slist">';
+			list.forEach(function (x) {
+				h += '<a href="' + esc(detailUrl(x.bizno)) + '"><span class="mpx-num">' + esc(dt(x.at).slice(2)) + '</span><span>' + esc(x.nick || '-') + '</span><b>' + esc(x.company || x.bizno) + (x.attr ? ' · ' + esc(mon(x.attr)) : '') + '</b><span aria-hidden="true">›</span></a>';
+			});
+			h += '</div><p class="mpx-hint">' + list.length + '건 보는 중' + (list.length >= n && n < 1000 ? ' · 더 보려면 위에서 개수를 늘려 주세요' : '') + ' · 줄을 누르면 사업장 상세</p>';
 		}
 		return h + '</section>';
 	}
@@ -693,13 +691,6 @@
 				D.prefs.pending_open = D.prefs.pending_open === 'N' ? 'Y' : 'N';
 				renderUpload();
 				call('procMoonsterPayrollSavePref', { key: 'pending_open', value: D.prefs.pending_open });
-				return;
-			}
-			if (a === 'fold-saves') {
-				D.prefs = D.prefs || {};
-				D.prefs.saves_open = D.prefs.saves_open === 'Y' ? 'N' : 'Y';
-				renderUpload();
-				call('procMoonsterPayrollSavePref', { key: 'saves_open', value: D.prefs.saves_open });
 				return;
 			}
 			if (a === 'later') { call('procMoonsterPayrollUnknownLater', {}, function () { D.unknown = []; renderUpload(); }); return; }
@@ -1140,7 +1131,7 @@
 	/* ── 설정 (관리자) ── */
 	function renderConfig() {
 		var s = D.settings, tab = s.tab;
-		var h = '<nav class="mpx-subnav" aria-label="설정">' + [['page', '기본'], ['sheet', '구글 시트'], ['access', '권한']].map(function (x) { return '<a class="' + (tab === x[0] ? 'is-on' : '') + '" href="' + esc(url({ view: 'config', tab: x[0] })) + '">' + x[1] + '</a>'; }).join('') + '<span class="mpx-hint">관리자만 · 수집 단어·메모 키워드·수당 항목은 메인 탭 "분류 관리"</span></nav>';
+		var h = '<nav class="mpx-subnav" aria-label="설정">' + [['page', '기본'], ['sheet', '구글 시트'], ['access', '권한'], ['saves', '저장 기록']].map(function (x) { return '<a class="' + (tab === x[0] ? 'is-on' : '') + '" href="' + esc(url({ view: 'config', tab: x[0] })) + '">' + x[1] + '</a>'; }).join('') + '<span class="mpx-hint">관리자만 · 수집 단어·메모 키워드·수당 항목은 메인 탭 "분류 관리"</span></nav>';
 		if (tab === 'page') {
 			var inner = '<div class="mpx-field"><label for="mpx-title-in">화면 제목</label><input id="mpx-title-in" type="text" name="page_title" value="' + esc(s.page_title) + '" maxlength="60"></div>';
 			inner += '<h3>사업소득 지급일 (업로드 파일에 날짜가 없을 때)</h3><div class="mpx-field is-row"><label>전달 귀속분 <input type="number" name="biz_day_prev" min="1" max="31" value="' + esc(s.biz_day_prev) + '">일</label><label>그 달 귀속분 <input type="number" name="biz_day_cur" min="1" max="31" value="' + esc(s.biz_day_cur) + '">일</label></div><p class="mpx-hint">예: 9월 귀속 10월 지급분 → 10월 ' + esc(s.biz_day_prev) + '일, 10월 귀속 → 10월 ' + esc(s.biz_day_cur) + '일 · 영수일자도 같은 날</p>';
@@ -1157,6 +1148,8 @@
 			inner2 += '<p class="mpx-hint">시트는 ⟳ 시트 업데이트하기를 누른 회원의 구글 계정으로 읽어요(서비스 계정 키 없음). 그 계정이 이 시트를 볼 수 있어야 해요 · 마감 표시는 편집 권한까지</p>';
 			inner2 += '<div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">저장</button><a class="mpx-btn" href="' + esc(url({ view: 'config', tab: 'sheet', check: 'Y' })) + '">연결 확인 (내 구글 계정으로 읽어 보기)</a></div>';
 			h += '<section class="mpx-card">' + form('procMoonsterPayrollSaveConfig', { tab: 'sheet' }, inner2) + '</section>';
+		} else if (tab === 'saves') {
+			h += savesTab(s);
 		} else {
 			var inner3 = '<h3>급여 화면을 쓸 그룹</h3><p class="mpx-hint">하나도 안 고르면 페이지 "관리" 권한자만 · 최고관리자는 늘 사용</p><div class="mpx-checks">' + s.groups.map(function (g) { return '<label><input type="checkbox" name="manager_groups[]" value="' + g.srl + '"' + (g.on ? ' checked' : '') + '>' + esc(g.title) + '</label>'; }).join('') + '</div>';
 			inner3 += '<h3>관리자 그룹</h3><p class="mpx-hint">시트 마감 표시, 구글 계정 연결 현황, 이 설정 · 최고관리자는 늘 관리자</p><div class="mpx-checks">' + s.groups.map(function (g) { return '<label><input type="checkbox" name="admin_groups[]" value="' + g.srl + '"' + (g.admin ? ' checked' : '') + '>' + esc(g.title) + '</label>'; }).join('') + '</div>';

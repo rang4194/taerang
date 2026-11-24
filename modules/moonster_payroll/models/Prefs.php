@@ -6,7 +6,6 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
  * 회원별 화면 기억 (DB 표 없이 files/moonster_payroll/prefs/m{회원번호}.json)
  *  - detail_form : 상세 화면 양식 'card'(기존 양식) / 'table'(팀스 양식)
  *  - upload_open : 업로드 화면 "귀속월별 업로드 현황" 펼침 Y/N
- *  - saves_open  : 업로드 화면 "최근 저장 기록" 펼침 Y/N (기본 접힘, 관리자만)
  *  - pending_open : 업로드 화면 "사업장 정하기" 펼침 Y/N
  */
 class Prefs
@@ -14,7 +13,6 @@ class Prefs
 	public const KEYS = [
 		'detail_form' => ['card', 'table'],
 		'upload_open' => ['N', 'Y'],
-		'saves_open' => ['Y', 'N'],
 		'pending_open' => ['Y', 'N'],
 	];
 

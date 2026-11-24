@@ -186,11 +186,6 @@ class Front extends Base
 			$data['pending'] = $this->_pendingList($job, $board);
 			$data['unknown'] = $_SESSION['moonster_payroll_unknown'] ?? [];
 			$data['unknown_attr'] = $_SESSION['moonster_payroll_unknown_attr'] ?? '';
-			// 최근 저장 기록: 관리자만, 최근 20건
-			$data['saves'] = !$is_admin ? null : array_map(function ($l) {
-				$d = json_decode((string)$l->detail, true) ?: [];
-				return ['at' => (string)$l->regdate, 'nick' => (string)$l->nick, 'bizno' => (string)$l->bizno, 'company' => (string)($d['company'] ?? ''), 'attr' => (string)($d['attr'] ?? '')];
-			}, Db::logs('save', '', 20));
 		}
 		if ($screen === 'detail')
 		{
@@ -328,7 +323,7 @@ class Front extends Base
 	protected function _settings(object $config): array
 	{
 		$tab = (string)Context::get('tab');
-		if (!in_array($tab, ['page', 'sheet', 'access'], true))
+		if (!in_array($tab, ['page', 'sheet', 'access', 'saves'], true))
 		{
 			$tab = 'page';
 		}
@@ -367,8 +362,25 @@ class Front extends Base
 			$tpls[] = ['type' => $type, 'label' => Export::LABELS[$type], 'name' => Export::LABELS[$type] . ' 양식.xlsx', 'uploaded' => $t['file'] ? ['filename' => $t['file']['filename'], 'at' => date('Y-m-d H:i', (int)$t['file']['uploaded'])] : null,
 				'download' => $this->_url(['act' => 'dispMoonsterPayrollTemplate', 'type' => $type])];
 		}
+		// 저장 기록 (기본 10건 · 50·100·500·1000건까지)
+		$saves = null;
+		$n = 10;
+		if ($tab === 'saves')
+		{
+			$n = (int)Context::get('n');
+			if (!in_array($n, [10, 50, 100, 500, 1000], true))
+			{
+				$n = 10;
+			}
+			$saves = array_map(function ($l) {
+				$d = json_decode((string)$l->detail, true) ?: [];
+				return ['at' => (string)$l->regdate, 'nick' => (string)$l->nick, 'bizno' => (string)$l->bizno, 'company' => (string)($d['company'] ?? ''), 'attr' => (string)($d['attr'] ?? '')];
+			}, Db::logs('save', '', $n));
+		}
 		return [
 			'tab' => $tab,
+			'saves' => $saves,
+			'saves_n' => $n,
 			'page_title' => (string)Context::get('mp_title'),
 			'sheet_id' => $config->sheet_id,
 			'sheet_tab' => $config->sheet_tab,
