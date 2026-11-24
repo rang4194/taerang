@@ -526,3 +526,11 @@ span.mpx-ichip{cursor:default}
 .mpx-tbl2 th,.mpx-tbl2 td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line2);vertical-align:middle}
 .mpx-tbl2 th{font-size:12.5px;color:var(--t3);font-weight:600;background:var(--soft)}
 .mpx-tbl2 select{font:inherit;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:#fff}
+/* 0.18.0 저장 기록: 한 번 = 한 줄 */
+.mpx-saves2{display:grid;gap:6px}
+.mpx-saves2 details{border:1px solid var(--line2);border-radius:8px;padding:8px 12px;background:#fff}
+.mpx-saves2 summary{display:flex;gap:12px;align-items:center;cursor:pointer;flex-wrap:wrap}
+.mpx-saves2 summary .mpx-hint{margin-left:auto}
+.mpx-saves2 .mpx-scroll{margin-top:8px}
+.mpx-src{border-radius:6px;font-size:12px;font-weight:700;padding:0 6px}
+.mpx-src.is-t{background:#efe8fb;color:#5a3d99}.mpx-src.is-x{background:#e3f4e8;color:#1d6b3a}

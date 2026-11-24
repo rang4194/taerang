@@ -401,10 +401,7 @@ class Front extends Base
 			{
 				$n = 10;
 			}
-			$saves = array_map(function ($l) {
-				$d = json_decode((string)$l->detail, true) ?: [];
-				return ['at' => (string)$l->regdate, 'nick' => (string)$l->nick, 'bizno' => (string)$l->bizno, 'company' => (string)($d['company'] ?? ''), 'attr' => (string)($d['attr'] ?? '')];
-			}, Db::logs('save', '', $n));
+			$saves = Db::saveLogs($n);
 		}
 		return [
 			'tab' => $tab,
@@ -734,8 +731,9 @@ class Front extends Base
 			$company = $target['company'];
 		}
 		$company = $company !== '' ? $company : Analyzer::formatBizno($bizno);
+		$had = Db::getFile($bizno, $attr) !== null;
 		$analysis = $job->storePut($tmp, $name, $bizno, $company, $attr, $choice);
-		Db::log('save', $bizno, ['attr' => $attr, 'company' => $company, 'filename' => $name, 'source' => 'upload']);
+		Db::batchLog('excel', ['bizno' => $bizno, 'company' => $company, 'attr' => $attr, 'how' => $had ? 'replace' : 'new', 'filename' => $name]);
 		return $analysis;
 	}
 

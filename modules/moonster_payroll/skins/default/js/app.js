@@ -711,17 +711,23 @@
 
 	function savesTab(s) {
 		var list = s.saves || [], n = s.saves_n || 10;
-		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>최근 저장 기록</h2><span class="mpx-hint">사업장 정하기에서 저장한 기록 · 모든 직원</span></div>';
+		var HOW = { 'new': '새로 저장', replace: '덮어씀', same: '같음' };
+		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>최근 저장 기록</h2><span class="mpx-hint">저장 한 번 = 한 줄 · 엑셀 업로드와 팀스 가져오기가 같이 남아요 · 모든 직원</span></div>';
 		h += '<div class="mpx-seg-n" role="group" aria-label="보는 개수"><span class="mpx-hint">보기</span>' + [10, 50, 100, 500, 1000].map(function (k) {
 			return '<a class="' + (k === n ? 'is-on' : '') + '" href="' + esc(url({ view: 'config', tab: 'saves', n: k })) + '">' + k + '건</a>';
 		}).join('') + '</div>';
 		if (!list.length) h += '<p class="mpx-empty">아직 저장한 기록이 없어요</p>';
 		else {
-			h += '<div class="mpx-slist">';
+			h += '<div class="mpx-saves2">';
 			list.forEach(function (x) {
-				h += '<a href="' + esc(detailUrl(x.bizno)) + '"><span class="mpx-num">' + esc(dt(x.at).slice(2)) + '</span><span>' + esc(x.nick || '-') + '</span><b>' + esc(x.company || x.bizno) + (x.attr ? ' · ' + esc(mon(x.attr)) : '') + '</b><span aria-hidden="true">›</span></a>';
+				var t = x.source === 'teams';
+				h += '<details><summary><span class="mpx-num">' + esc(dt(x.at).slice(2)) + '</span><span>' + esc(x.nick || '-') + '</span><span class="mpx-src ' + (t ? 'is-t' : 'is-x') + '">' + (t ? '팀스' : '엑셀') + '</span><b>' + x.items.length + '곳 저장</b><span class="mpx-hint">상세 보기 ▾</span></summary><div class="mpx-scroll"><table class="mpx-tbl2"><tbody>';
+				x.items.forEach(function (it) {
+					h += '<tr><td><a href="' + esc(detailUrl(it.bizno)) + '">' + esc(it.company || it.bizno) + ' ›</a></td><td>' + (it.attr ? esc(mon(it.attr)) + ' 귀속' : '') + '</td><td class="mpx-hint">' + esc(HOW[it.how] || '') + (it.filename ? ' · ' + esc(it.filename) : '') + '</td></tr>';
+				});
+				h += '</tbody></table></div></details>';
 			});
-			h += '</div><p class="mpx-hint">' + list.length + '건 보는 중' + (list.length >= n && n < 1000 ? ' · 더 보려면 위에서 개수를 늘려 주세요' : '') + ' · 줄을 누르면 사업장 상세</p>';
+			h += '</div><p class="mpx-hint">' + list.length + '번 저장 보는 중' + (list.length >= n && n < 1000 ? ' · 더 보려면 위에서 개수를 늘려 주세요' : '') + ' · 사업장을 누르면 상세</p>';
 		}
 		return h + '</section>';
 	}

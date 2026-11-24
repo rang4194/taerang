@@ -390,6 +390,51 @@ class Db
 		}
 	}
 
+	/**
+	 * 저장 기록: 저장 한 번(한 요청) = 한 줄. 같은 요청 안에서 저장할 때마다 그 줄의 목록에 더함
+	 * item: [bizno, company, attr, how(new|replace), filename]
+	 */
+	protected static $batch = null;
+
+	public static function batchLog(string $source, array $item): void
+	{
+		try
+		{
+			if (self::$batch === null)
+			{
+				$me = \Context::get('logged_info');
+				self::$batch = ['srl' => Store::seq(), 'detail' => ['source' => $source, 'items' => []]];
+				self::exec('INSERT INTO moonster_payroll_log (log_srl, member_srl, nick, action, bizno, detail, regdate) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+					self::$batch['srl'], (int)($me->member_srl ?? 0), mb_substr((string)($me->nick_name ?? ''), 0, 80), 'save_batch', '', '{}', date('YmdHis'),
+				]);
+			}
+			self::$batch['detail']['items'][] = $item;
+			self::exec('UPDATE moonster_payroll_log SET detail = ? WHERE log_srl = ?', [json_encode(self::$batch['detail'], JSON_UNESCAPED_UNICODE), self::$batch['srl']]);
+		}
+		catch (\Exception $e)
+		{
+			// 기록 실패로 작업을 막지 않음
+		}
+	}
+
+	/**
+	 * 저장 기록 목록 (0.17 의 사업장별 'save' 줄도 한 줄짜리로 같이 보임)
+	 */
+	public static function saveLogs(int $limit): array
+	{
+		$out = [];
+		foreach (self::all("SELECT * FROM moonster_payroll_log WHERE action IN ('save_batch', 'save') ORDER BY log_srl DESC LIMIT " . max(1, $limit)) as $l)
+		{
+			$d = json_decode((string)$l->detail, true) ?: [];
+			if ($l->action === 'save')
+			{
+				$d = ['source' => 'excel', 'items' => [['bizno' => (string)$l->bizno, 'company' => (string)($d['company'] ?? ''), 'attr' => (string)($d['attr'] ?? ''), 'how' => '', 'filename' => (string)($d['filename'] ?? '')]]];
+			}
+			$out[] = ['at' => (string)$l->regdate, 'nick' => (string)$l->nick, 'source' => (string)($d['source'] ?? 'excel'), 'items' => array_values((array)($d['items'] ?? []))];
+		}
+		return $out;
+	}
+
 	public static function logs(string $action = '', string $bizno = '', int $limit = 50): array
 	{
 		if (!self::tablesReady())
