@@ -194,7 +194,7 @@ label.mpx-drop input{position:absolute;opacity:0;width:1px;height:1px}
 label.mpx-drop b{color:var(--on-t);font-size:15px}
 label.mpx-drop span{font-size:12px;color:var(--t3)}
 .mpx-ptable{display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:10px;overflow:visible;margin-bottom:12px}
-.mpx-ptr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) 160px;gap:12px;padding:10px 14px;border-bottom:1px solid #eef0f4;align-items:start;min-width:640px}
+.mpx-ptr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) 160px 110px;gap:12px;padding:10px 14px;border-bottom:1px solid #eef0f4;align-items:start;min-width:640px}
 .mpx-ptr.is-head{font-size:12px;font-weight:700;color:var(--t3);background:var(--soft)}
 .mpx-ptr > span{display:flex;flex-direction:column;gap:4px}
 .mpx-ptr input[type=text]{width:100%}
@@ -449,7 +449,9 @@ span.mpx-ichip{cursor:default}
 @media (max-width:720px){.mpx-tms{padding:16px}.mpx-formbar{margin-left:0;align-items:flex-start}}
 
 /* 최근 저장 기록 */
-.mpx-saves:not(.is-open){padding-top:14px;padding-bottom:14px}
+.mpx-saves:not(.is-open),.mpx-pend:not(.is-open){padding-top:14px;padding-bottom:14px}
+.mpx-pend.is-open > .mpx-fold{margin-bottom:12px}
+.mpx-pend-b[hidden]{display:none}
 .mpx-stable{display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:10px;overflow-x:auto;margin-top:12px}
 .mpx-str{display:grid;grid-template-columns:110px 110px minmax(0,1.6fr) 80px 90px;gap:10px;align-items:center;padding:9px 14px;border-bottom:1px solid #eef0f4;font-size:14px;min-width:560px}
 .mpx-str:last-child{border-bottom:0}
@@ -460,6 +462,13 @@ span.mpx-ichip{cursor:default}
 .mpx-ver{margin:24px 0 8px;font-size:12px;color:var(--t3);text-align:center}
 .mpx-ver.is-warn{color:#b3261e;font-weight:700}
 .mpx-combo{position:relative;display:block}
+.mpx-combo-box{display:flex;align-items:center;gap:6px;height:38px;background:#fff;border:1px solid #b9c2d0;border-radius:8px;padding:0 4px 0 10px;color:var(--t3)}
+.mpx-combo-box:focus-within{border-color:var(--on-t);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.mpx-combo-box input[type=text]{flex:1;min-width:0;height:34px;border:0!important;outline:none;box-shadow:none!important;background:none;padding:0;font-size:14px;color:var(--t)}
+.mpx-combo-box .mpx-x{width:28px;height:28px;font-size:15px;flex:none}
+.mpx-pall{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--soft)}
+.mpx-pall > div:first-child{display:flex;flex-direction:column;gap:2px}
+.mpx-pall .mpx-actions{margin:0}
 .mpx-combo .mpx-combo-drop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(29,35,48,.12);padding:6px;display:flex;flex-direction:column;min-width:300px}
 .mpx-combo .mpx-combo-drop[hidden]{display:none}
 .mpx-combo-drop a{display:flex;gap:10px;align-items:center;min-height:40px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--t)!important;font-size:14px}

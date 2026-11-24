@@ -696,10 +696,27 @@ class Front extends Base
 		$used = [];
 		$analyses = [];
 		$last_attr = '';
+		// one = 그 파일 하나만 저장 (나머지는 그대로 대기)
+		$one = Context::get('one');
+		$one = ($one !== null && $one !== '' && ctype_digit((string)$one)) ? (int)$one : null;
+		if ($one !== null && !isset($job->state['pending'][$one]))
+		{
+			$this->_flash('warn', '저장할 파일을 찾지 못했어요. 이미 저장했거나 24시간이 지나 지워졌을 수 있어요.', []);
+			return $this->_go(['part' => 'upload']);
+		}
 		foreach ($job->state['pending'] as $n => $pf)
 		{
+			if ($one !== null && (int)$n !== $one)
+			{
+				continue;
+			}
 			$path = $job->pendingPath((int)$n);
 			$digits = preg_replace('/[^0-9]/', '', (string)($assign[$n] ?? ''));
+			if ($digits === '' && $one !== null)
+			{
+				$this->_flash('warn', $pf['name'] . ' : 넣을 사업장을 먼저 골라 주세요', []);
+				return $this->_go(['part' => 'upload']);
+			}
 			if ($digits === '')
 			{
 				$notes[] = $pf['name'] . ' : 사업장을 고르지 않아 건너뜀';
@@ -741,7 +758,15 @@ class Front extends Base
 				$notes[] = $pf['name'] . ' : ' . $e->getMessage();
 			}
 		}
-		$job->clearPending();
+		if ($one !== null)
+		{
+			@unlink($job->pendingPath($one));
+			unset($job->state['pending'][$one]);
+		}
+		else
+		{
+			$job->clearPending();
+		}
 		$job->save();
 		$this->_rememberUnknown($analyses, $last_attr);
 		$this->_flash($notes ? 'warn' : 'ok', sprintf(lang('moonster_payroll.moonster_payroll_msg_assigned'), $ok), $notes);
