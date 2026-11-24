@@ -1070,6 +1070,45 @@
 				if (l) l.textContent = t.files.length ? t.files.length + '개 고름: ' + Array.prototype.slice.call(t.files, 0, 3).map(function (x) { return x.name; }).join(', ') + (t.files.length > 3 ? ' …' : '') : '';
 			}
 		});
+		// 급여 엑셀 끌어다 놓기: 놓은 파일을 숨은 파일 칸에 넣음 (그냥 두면 브라우저가 파일을 열어 버림)
+		['dragenter', 'dragover'].forEach(function (ev) {
+			app.addEventListener(ev, function (e) {
+				var d = e.target.closest && e.target.closest('label.mpx-drop');
+				if (!d) return;
+				e.preventDefault();
+				d.classList.add('is-over');
+			});
+		});
+		app.addEventListener('dragleave', function (e) {
+			var d = e.target.closest && e.target.closest('label.mpx-drop');
+			if (d && !d.contains(e.relatedTarget)) d.classList.remove('is-over');
+		});
+		app.addEventListener('drop', function (e) {
+			var d = e.target.closest && e.target.closest('label.mpx-drop');
+			if (!d) return;
+			e.preventDefault();
+			d.classList.remove('is-over');
+			var inp = d.querySelector('input[type=file]');
+			var files = e.dataTransfer && e.dataTransfer.files;
+			if (!inp || !files || !files.length) return;
+			var dt = new DataTransfer();
+			var skip = 0;
+			Array.prototype.forEach.call(files, function (f) {
+				if (/\.xlsx$/i.test(f.name)) dt.items.add(f); else skip++;
+			});
+			inp.files = dt.files;
+			inp.dispatchEvent(new Event('change', { bubbles: true }));
+			if (skip) {
+				var l = d.querySelector('[data-files-label]');
+				if (l) l.textContent += (dt.files.length ? ' · ' : '') + '.xlsx 아닌 파일 ' + skip + '개는 뺐어요 (.xls 는 엑셀에서 .xlsx 로 저장)';
+			}
+		});
+		// 칸 밖에 잘못 놓아도 브라우저가 파일을 열지 않게
+		['dragover', 'drop'].forEach(function (ev) {
+			window.addEventListener(ev, function (e) {
+				if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0 && !(e.target.closest && e.target.closest('label.mpx-drop'))) e.preventDefault();
+			});
+		});
 		app.addEventListener('click', function (e) {
 			var b = e.target.closest('[data-confirm]');
 			if (b && !window.confirm(b.getAttribute('data-confirm'))) e.preventDefault();
