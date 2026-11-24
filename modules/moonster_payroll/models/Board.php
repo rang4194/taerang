@@ -19,12 +19,15 @@ class Board
 	}
 
 	/**
-	 * @return array ['rows','attrs','labels','error','fetched','stale','hash','hidden','tab','mmemo_found']
+	 * 시트 보관본으로만 만듦 (시트를 새로 읽지 않음). 보관본이 없으면 error = 'not_loaded'
+	 *
+	 * @param array|null $data 보관본 대신 쓸 시트 값
+	 * @return array ['rows','attrs','labels','error','fetched','hash','hidden','tab','mmemo_found','meta']
 	 */
-	public static function list(string $pay, bool $refresh = false, bool $allow_stale = true): array
+	public static function list(string $pay, ?array $data = null): array
 	{
 		$attrs = Sheet::attrsForPay($pay);
-		$out = ['rows' => [], 'attrs' => $attrs, 'labels' => [], 'error' => '', 'fetched' => 0, 'stale' => false, 'hash' => '', 'hidden' => 0, 'tab' => '', 'mmemo_found' => false];
+		$out = ['rows' => [], 'attrs' => $attrs, 'labels' => [], 'error' => '', 'fetched' => 0, 'stale' => false, 'hash' => '', 'hidden' => 0, 'tab' => Config::tabFor(Config::get(), $pay), 'mmemo_found' => false, 'meta' => []];
 		$config = Config::get();
 		$sheet = null;
 		if (!Config::isReady($config))
@@ -35,15 +38,15 @@ class Board
 		{
 			try
 			{
-				$sheet = (new Sheet($config))->payTargets($pay, $refresh, $allow_stale);
-				foreach (['fetched', 'stale', 'hash', 'hidden', 'tab', 'mmemo_found'] as $k)
+				$sheet = (new Sheet($config))->useData($data)->payTargets($pay);
+				foreach (['fetched', 'hash', 'hidden', 'tab', 'mmemo_found', 'meta'] as $k)
 				{
 					$out[$k] = $sheet[$k];
 				}
 			}
 			catch (\Exception $e)
 			{
-				$out['error'] = $e->getMessage();
+				$out['error'] = $e->getCode() === 404 ? 'not_loaded' : $e->getMessage();
 			}
 		}
 		$files = Db::filesByAttr($attrs);

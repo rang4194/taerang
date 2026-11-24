@@ -1,7 +1,7 @@
 <?php
 
 $lang->moonster_payroll = '급여 엑셀 변환';
-$lang->moonster_payroll_title = '급여 엑셀 변환';
+$lang->moonster_payroll_title = '급여 관리';
 $lang->moonster_payroll_subtitle = 'taxntalk 급여 엑셀 → 위하고 T · SmartA 10 업로드 파일';
 
 // 단계 안내

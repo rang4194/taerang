@@ -5,7 +5,7 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
 use Rhymix\Framework\Security;
 
 /**
- * 회원 본인 구글 계정 연결 (시트에 마감 표시할 때만 씀. 시트 읽기는 서비스 계정)
+ * 회원 본인 구글 계정 연결 (0.17.1~ 시트 읽기[⟳ 시트 업데이트하기]와 관리자 마감 표시 모두 이 계정으로)
  *  - 구글 비밀번호는 받지 않음. 구글이 주는 갱신 토큰만 사이트 키로 암호화해 moonster_payroll_gauth 에 보관
  *  - 권한: 이메일 보기 + 스프레드시트 보기·수정
  */

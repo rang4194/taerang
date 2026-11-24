@@ -9,9 +9,14 @@
 @endphp
 
 <div class="mpx" id="moonster-payroll">
+	@php
+		$mp_me = $mp_data['me'];
+		$mp_sync = in_array($mp_screen, ['list', 'upload', 'detail'], true) && $mp_me['sheet_ready'];
+		$mp_back = ['back_part' => $mp_screen === 'upload' ? 'upload' : '', 'back_biz' => $mp_screen === 'detail' ? $mp_data['detail']['bizno'] : '', 'back_view' => in_array($mp_screen, ['dict', 'google', 'account', 'config'], true) ? $mp_screen : ''];
+	@endphp
 	<header class="mpx-top">
-		<h1 class="mpx-title"><a href="@url(['mid' => $mid, 'pay' => $mp_pay])">{{ $mp_title }}</a></h1>
-		<div class="mpx-topbar">
+		<div class="mpx-top-l">
+			<h1 class="mpx-title"><a href="@url(['mid' => $mid, 'pay' => $mp_pay])">{{ $mp_title }}</a></h1>
 			@if (in_array($mp_screen, ['list', 'upload', 'detail'], true))
 			<form action="./" method="get" class="mpx-pay">
 				<input type="hidden" name="mid" value="{{ $mid }}" />
@@ -21,9 +26,39 @@
 				<input id="mpx-pay" type="month" name="pay" value="{{ $mp_pay }}" min="2020-01" max="2099-12" required data-mpx-autosubmit />
 				<noscript><button type="submit" class="mpx-btn">보기</button></noscript>
 			</form>
-			<a class="mpx-link" href="@url(['mid' => $mid, 'pay' => $mp_pay, 'part' => $mp_screen === 'upload' ? 'upload' : '', 'biz' => $mp_screen === 'detail' ? $mp_data['detail']['bizno'] : '', 'refresh' => 'Y'])">시트 새로 읽기</a>
 			@endif
-			<a @class(['mpx-gchip', 'is-on' => $mp_gauth !== '']) href="@url(['mid' => $mid, 'pay' => $mp_pay, 'view' => 'google'])"><span class="mpx-dot" aria-hidden="true"></span>내 구글 계정: {{ $mp_gauth !== '' ? '연결됨' : '연결 안 됨' }}</a>
+		</div>
+		<div class="mpx-topbar">
+			@if ($mp_sync)
+			<span class="mpx-sync" id="mpx-sync" aria-live="polite">
+				@if (!empty($mp_data['sheet']['saved_at']))<span class="mpx-sync-at" title="{{ $mp_data['sheet']['by_nick'] !== '' ? $mp_data['sheet']['by_nick'] . ' 님이 반영' : '' }}">{{ $mp_data['sheet']['saved_at'] }} 업데이트됨</span>@else<span class="mpx-sync-at">시트 아직 안 불러옴</span>@endif
+			</span>
+			<button type="button" class="mpx-ibtn is-sync" id="mpx-sync-btn" aria-label="시트 업데이트하기" title="시트 업데이트하기"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 4v5h-5"></path></svg></button>
+			@endif
+			<span class="mpx-gwrap">
+				<button type="button" @class(['mpx-ibtn', 'is-g', 'is-on' => $mp_me['gauth_on']]) id="mpx-gbtn" aria-expanded="false" aria-controls="mpx-gpop" aria-label="{{ $mp_me['gauth_on'] ? '구글 계정 연결됨' : '구글 계정 연결 안 됨' }}" title="{{ $mp_me['gauth_on'] ? '구글 계정 연결됨: ' . $mp_me['gauth'] : '구글 계정 연결 안 됨' }}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"></path></svg>@if ($mp_me['gauth_on'])<span class="mpx-gmark" aria-hidden="true">✓</span>@endif</button>
+				<span class="mpx-gpop" id="mpx-gpop" role="dialog" aria-label="내 구글 계정" hidden>
+					@if ($mp_me['gauth_on'])
+					<span class="mpx-gpop-t"><span class="mpx-hint">연결된 구글 계정</span><b>{{ $mp_me['gauth'] ?: '(이메일 모름)' }}</b></span>
+					<form action="./" method="post" class="mpx-gpop-f">
+						@csrf
+						<input type="hidden" name="mid" value="{{ $mid }}" /><input type="hidden" name="pay" value="{{ $mp_pay }}" /><input type="hidden" name="act" value="procMoonsterPayrollGoogleDisconnect" />
+						@foreach (array_filter($mp_back) as $k => $v)
+						<input type="hidden" name="{{ $k }}" value="{{ $v }}" />
+						@endforeach
+						<button type="submit" class="mpx-btn is-small is-danger">연결 끊기</button>
+					</form>
+					@else
+					<span class="mpx-gpop-t"><span class="mpx-hint">구글 계정</span><b>연결 안 됨</b></span>
+					@if ($mp_me['oauth_ready'])
+					<a class="mpx-btn is-small is-primary" href="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay, 'act', 'dispMoonsterPayrollGoogleStart', 'back_part', $mp_back['back_part'], 'back_biz', $mp_back['back_biz'], 'back_view', $mp_back['back_view']) }}">구글 계정 연결</a>
+					<span class="mpx-hint is-xs">시트 읽기·마감 표시에 씀 · 이 사이트 계정에 한 번만 연결</span>
+					@else
+					<span class="mpx-hint">관리자가 설정 › 권한에서 구글 OAuth 클라이언트를 넣어야 연결할 수 있어요.</span>
+					@endif
+					@endif
+				</span>
+			</span>
 			<details class="mpx-menu">
 				<summary aria-label="계정 메뉴"><span class="mpx-avatar" aria-hidden="true">{{ mb_substr($logged_info->nick_name ?: '나', 0, 1) }}</span></summary>
 				<div class="mpx-menu-pop">
@@ -39,6 +74,9 @@
 			</details>
 		</div>
 	</header>
+
+	{{-- 시트가 바뀌었을 때 노란 줄 (js/app.js 가 채움) --}}
+	<div id="mpx-notice" hidden></div>
 
 	<nav class="mpx-nav" aria-label="화면">
 		<a @class(['is-on' => $mp_nav === 'list']) href="@url(['mid' => $mid, 'pay' => $mp_pay])" @if ($mp_nav === 'list') aria-current="page" @endif>1. 사업장 현황</a>
@@ -63,9 +101,10 @@
 	</div>
 	@endif
 
-	<div id="mpx-app" data-screen="{{ $mp_screen }}" data-mid="{{ $mid }}" data-pay="{{ $mp_pay }}" data-admin="{{ $mp_is_admin ? 'Y' : 'N' }}" data-base="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay) }}">
+	<div id="mpx-app" data-screen="{{ $mp_screen }}" data-mid="{{ $mid }}" data-pay="{{ $mp_pay }}" data-admin="{{ $mp_is_admin ? 'Y' : 'N' }}" data-base="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay) }}" data-google="{{ getNotEncodedUrl('', 'mid', $mid, 'pay', $mp_pay, 'act', 'dispMoonsterPayrollGoogleStart', 'back_part', $mp_back['back_part'], 'back_biz', $mp_back['back_biz'], 'back_view', $mp_back['back_view']) }}">
 		<p class="mpx-loading">불러오는 중…</p>
 	</div>
 	<script type="application/json" id="mpx-data">{!! $mp_json !!}</script>
+	<div id="mpx-modal-root"></div>
 	<noscript><p class="mpx-flash is-warn">이 화면은 자바스크립트가 켜져 있어야 보입니다.</p></noscript>
 </div>
