@@ -894,6 +894,15 @@ class Analyzer
 				'cells' => self::_cells($cells, $cell_cols),
 				'flags' => [],
 			];
+			// 소득세+지방소득세 (0.18.0 저장 자료 합계용)
+			$p['tax'] = 0;
+			foreach ($p['ded_items'] as $it)
+			{
+				if (in_array(preg_replace('/\s+/u', '', (string)$it[0]), ['소득세', '지방소득세'], true))
+				{
+					$p['tax'] += (int)$it[1];
+				}
+			}
 			if (strlen(preg_replace('/[^0-9]/', '', $rrn)) !== 13)
 			{
 				$p['flags'][] = ['level' => 'danger', 'text' => '주민번호 13자리 아님'];

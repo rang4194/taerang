@@ -550,3 +550,7 @@ span.mpx-ichip{cursor:default}
 .mpx-svdel button{border:0;background:none;text-align:left;padding:9px 10px;border-radius:6px;font-family:inherit;font-size:14px;cursor:pointer;color:var(--t)}
 .mpx-svdel button:hover{background:var(--bg)}
 .mpx-svdel button[disabled]{color:var(--t3);cursor:default}
+/* 0.18.0 팀스 가져오기 결과 창 */
+.mpx-dialog > *{flex-shrink:0}
+.mpx-dialog.mpx-tdlg{width:860px;top:0}
+.mpx-tdlg .mpx-tbl2 td:last-child{min-width:180px}

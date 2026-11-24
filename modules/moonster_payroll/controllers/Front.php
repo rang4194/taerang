@@ -193,6 +193,7 @@ class Front extends Base
 			$data['pending'] = $this->_pendingList($job, $board);
 			$data['unknown'] = $_SESSION['moonster_payroll_unknown'] ?? [];
 			$data['unknown_attr'] = $_SESSION['moonster_payroll_unknown_attr'] ?? '';
+			$data['teams'] = $this->_teamsTargets($board);
 		}
 		if ($screen === 'detail')
 		{
@@ -1528,6 +1529,211 @@ class Front extends Base
 		}
 	}
 
+
+	/* ── 0.18.0 팀스 가져오기 (T-7) ── */
+
+	/**
+	 * 이 지급월에 가져올 곳: 시트 수집 칸에 글자가 있는 사업장 × 귀속월 (규칙이 '가져오지 않음'인 상태는 뺌)
+	 */
+	protected function _teamsTargets(array $board): array
+	{
+		$ready = Store::ready();
+		$out = ['ready' => $ready && Teams::token() !== '', 'server' => $ready ? (Store::getSetting('teams_server', 'prod') === 'dev' ? 'dev' : 'prod') : 'prod', 'targets' => [], 'skipped' => 0,
+			'last' => $ready ? (json_decode(Store::getSetting('teams_last_' . $this->pay), true) ?: null) : null];
+		if (!$ready)
+		{
+			return $out;
+		}
+		$files = Db::filesByAttr($board['attrs']);
+		foreach ($board['rows'] as $row)
+		{
+			if (!empty($row['extra']))
+			{
+				continue;
+			}
+			foreach ($row['cells'] as $c)
+			{
+				if ($c['word'] === '')
+				{
+					continue;
+				}
+				$rule = Teams::ruleFor($c['status']);
+				if ($rule === 'skip')
+				{
+					$out['skipped']++;
+					continue;
+				}
+				$out['targets'][] = ['bizno' => $row['bizno'], 'company' => $row['company'], 'attr' => $c['attr'], 'word' => $c['word'], 'status' => $c['status'], 'rule' => $rule, 'has' => isset($files[$c['attr']][$row['bizno']])];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 한 곳 가져오기 → 바로 저장하지 않고 DB 파일의 teams_tmp 에 두고 결과만 돌려줌
+	 *  kind: new 새 자료 / same 같음 / auto 다름(미리 체크) / ask 확인 필요 / none 자료 없음 / err 오류
+	 */
+	public function procMoonsterPayrollTeamsFetch()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		$bizno = preg_replace('/[^0-9]/', '', (string)Context::get('bizno'));
+		$attr = self::_ym((string)Context::get('attr')) ?? '';
+		if (strlen($bizno) !== 10 || $attr === '')
+		{
+			return new BaseObject(-1, '사업장·귀속월이 이상해요.');
+		}
+		$company = mb_substr(trim((string)Context::get('company')), 0, 100) ?: Analyzer::formatBizno($bizno);
+		$status = (string)Context::get('status');
+		$member = $this->_me();
+		$pdo = Store::pdo();
+		if (Context::get('first') === 'Y')
+		{
+			$pdo->prepare('DELETE FROM teams_tmp WHERE member_srl = ? OR regdate < ?')->execute([$member, date('YmdHis', time() - 86400)]);
+		}
+		$r = Teams::fetch($bizno, $attr);
+		$this->add('request_id', $r['request_id']);
+		if ($r['http'] !== 200 || !is_array($r['body']['data'] ?? null))
+		{
+			[$kind, $why] = Teams::why($r);
+			$this->add('kind', $kind);
+			$this->add('why', $why);
+			return;
+		}
+		$data = $r['body']['data'];
+		$tmp = $this->_job()->dir('teams/') . bin2hex(random_bytes(8)) . '.xlsx';
+		try
+		{
+			$rrn = Teams::toBook($data, $tmp);
+			$analysis = Analyzer::analyze($tmp, [$attr], $this->pay);
+		}
+		catch (\Exception $e)
+		{
+			@unlink($tmp);
+			$this->add('kind', 'err');
+			$this->add('why', '팀스 자료를 읽지 못했어요: ' . $e->getMessage());
+			return;
+		}
+		@unlink($tmp);
+		foreach ($analysis['tabs']['wage']['people'] ?? [] as $i => $p)
+		{
+			$full = (string)($rrn[$p['row']] ?? '');
+			$analysis['tabs']['wage']['people'][$i]['rrn_full'] = $full;
+			$analysis['tabs']['wage']['people'][$i]['rrn'] = Analyzer::maskRrn($full);
+		}
+		$analysis['source'] = 'teams';
+		$analysis['teams'] = ['request_id' => $r['request_id'], 'report_id' => (string)($data['reportId'] ?? ''), 'group_no' => (string)($data['groupNo'] ?? ''), 'warnings' => array_values((array)($data['warnings'] ?? []))];
+		$new = Teams::sums($analysis);
+		$warn = count((array)($data['warnings'] ?? []));
+		foreach ((array)($data['rows'] ?? []) as $row)
+		{
+			$warn += count((array)($row['warnings'] ?? []));
+		}
+		$this->add('sums', $new);
+		$this->add('warn', $warn);
+		if (!$new)
+		{
+			$this->add('kind', 'none');
+			$this->add('why', '팀스 마감 자료에 지급 줄이 없어요');
+			return;
+		}
+		$old = [];
+		foreach ((Db::savedAgg([$attr])[$attr][$bizno]['types'] ?? []) as $t => $v)
+		{
+			$old[$t] = $v;
+		}
+		ksort($old);
+		$labels = Export::LABELS;
+		if (!Db::getFile($bizno, $attr))
+		{
+			$kind = 'new';
+			$why = '';
+		}
+		elseif ($old == $new)
+		{
+			$kind = 'same';
+			$why = '저장된 자료와 인원·지급액·세금이 같아요';
+		}
+		else
+		{
+			$kind = Teams::ruleFor($status) === 'check' ? 'auto' : 'ask';
+			$diff = [];
+			foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $t)
+			{
+				$o = $old[$t] ?? ['n' => 0, 'pay' => 0, 'tax' => 0];
+				$n = $new[$t] ?? ['n' => 0, 'pay' => 0, 'tax' => 0];
+				if ($o != $n)
+				{
+					$diff[] = mb_substr($labels[$t] ?? $t, 0, 2) . ' ' . ($o['n'] !== $n['n'] ? $o['n'] . '→' . $n['n'] . '명 · ' : '') . number_format($o['pay']) . '→' . number_format($n['pay']);
+				}
+			}
+			$why = implode(' / ', $diff);
+		}
+		$key = bin2hex(random_bytes(10));
+		$pdo->prepare('INSERT OR REPLACE INTO teams_tmp (tkey, member_srl, bizno, attr_ym, company, data, regdate) VALUES (?, ?, ?, ?, ?, ?, ?)')
+			->execute([$key, $member, $bizno, $attr, $company, Store::seal(json_encode($analysis, JSON_UNESCAPED_UNICODE)), date('YmdHis')]);
+		$this->add('key', $key);
+		$this->add('kind', $kind);
+		$this->add('why', $why);
+	}
+
+	/**
+	 * 결과 창에서 체크한 것만 반영 (저장 기록에 '팀스' 한 줄로)
+	 */
+	public function procMoonsterPayrollTeamsApply()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		$member = $this->_me();
+		$pdo = Store::pdo();
+		$done = 0;
+		$fail = [];
+		foreach (array_unique(array_filter(explode(',', preg_replace('/[^0-9a-f,]/', '', (string)Context::get('keys'))))) as $key)
+		{
+			$st = $pdo->prepare('SELECT * FROM teams_tmp WHERE tkey = ? AND member_srl = ?');
+			$st->execute([$key, $member]);
+			$row = $st->fetch();
+			if (!$row)
+			{
+				$fail[] = '시간이 지나 결과가 사라졌어요 · 다시 가져와 주세요';
+				continue;
+			}
+			$analysis = json_decode(Store::open((string)$row->data), true);
+			if (!is_array($analysis))
+			{
+				$fail[] = (string)$row->company . ': 결과를 읽지 못했어요';
+				continue;
+			}
+			try
+			{
+				$had = Db::getFile((string)$row->bizno, (string)$row->attr_ym) !== null;
+				Db::saveFile($member, (string)$row->bizno, (string)$row->attr_ym, (string)$row->company, '팀스 T-7', $analysis);
+				Db::batchLog('teams', ['bizno' => (string)$row->bizno, 'company' => (string)$row->company, 'attr' => (string)$row->attr_ym, 'how' => $had ? 'replace' : 'new', 'filename' => '팀스 T-7 · 요청 ' . (string)($analysis['teams']['request_id'] ?? '')]);
+				$pdo->prepare('DELETE FROM teams_tmp WHERE tkey = ?')->execute([$key]);
+				$done++;
+			}
+			catch (\Exception $e)
+			{
+				$fail[] = (string)$row->company . ': ' . $e->getMessage();
+			}
+		}
+		Store::setSetting('teams_last_' . $this->pay, json_encode(['at' => date('YmdHis'), 'applied' => $done, 'total' => (int)Context::get('total')], JSON_UNESCAPED_UNICODE));
+		$this->_flash($fail ? 'warn' : 'ok', '팀스 자료 ' . $done . '곳 반영했어요' . ($fail ? ' · 못 한 곳 ' . count($fail) . '개' : ''), $fail);
+		$this->add('applied', $done);
+		$this->add('fail', $fail);
+	}
 
 	/* ── 0.18.0 3. 저장 자료 ── */
 

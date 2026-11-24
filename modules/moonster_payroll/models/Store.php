@@ -15,7 +15,7 @@ use Rhymix\Framework\Security;
 class Store
 {
 	public const APP = 'moonster_payroll';
-	public const SCHEMA = 1;
+	public const SCHEMA = 2;
 
 	protected static $pdo = null;
 	protected static $error = '';
@@ -232,6 +232,11 @@ class Store
 			$pdo->exec('CREATE TABLE IF NOT EXISTS moonster_payroll_log (log_srl INTEGER PRIMARY KEY, member_srl INTEGER NOT NULL DEFAULT 0, nick TEXT, action TEXT NOT NULL, bizno TEXT, detail TEXT, regdate TEXT NOT NULL)');
 			$pdo->exec('CREATE INDEX IF NOT EXISTS idx_log_action ON moonster_payroll_log (action, log_srl)');
 			$pdo->exec('CREATE TABLE IF NOT EXISTS setting (name TEXT PRIMARY KEY, value TEXT, updated TEXT)');
+		}
+		if ($v < 2)
+		{
+			// 팀스에서 가져와 반영 전 기다리는 자료 (반영하거나 하루 지나면 지움)
+			$pdo->exec('CREATE TABLE IF NOT EXISTS teams_tmp (tkey TEXT PRIMARY KEY, member_srl INTEGER NOT NULL DEFAULT 0, bizno TEXT, attr_ym TEXT, company TEXT, data TEXT, regdate TEXT NOT NULL)');
 		}
 		$pdo->prepare("INSERT OR REPLACE INTO meta (name, value) VALUES ('schema', ?)")->execute([(string)self::SCHEMA]);
 		$pdo->commit();

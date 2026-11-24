@@ -700,13 +700,153 @@
 		});
 	}
 	// 설정 › 저장 기록 (관리자 · 누가·언제·사업장·귀속월 · 기본 10건)
-	/* 팀스 가져오기 칸 (가져오기·결과 창은 다음 단계에서 채움) */
-	function teamsBadge() { return ''; }
+	/* 팀스 가져오기 칸 + 결과 창 (0.18.0) */
+	var TM = { run: false, stop: false, i: 0, list: [], res: {}, pick: {}, kinds: { 'new': true, auto: true, same: true, none: true }, applied: -1, modal: null, bound: false };
+	var TK = { 'new': ['새 자료', '#e3f1e7', '#1d6b3a'], auto: ['다름', '#e8eefa', '#2d4f8f'], ask: ['확인 필요', '#fdf0d5', '#8a5a00'], err: ['오류', '#fbe4e4', '#9b1c1c'], none: ['자료 없음', '#eceef2', '#4a5263'], same: ['같음', '#eceef2', '#4a5263'] };
+	function tBadge(k) { var t = TK[k] || TK.err; return '<span class="mpx-badge" style="background:' + t[1] + ';color:' + t[2] + '">' + t[0] + '</span>'; }
+	function tCount() { var c = {}; Object.keys(TM.res).forEach(function (i) { var k = TM.res[i].kind; c[k] = (c[k] || 0) + 1; }); return c; }
+	function teamsBadge() {
+		var c = tCount();
+		var n = (c.ask || 0) + (c.err || 0);
+		return TM.run ? ' <span class="mpx-cnt">가져오는 중</span>' : (n && TM.applied < 0 ? ' <span class="mpx-cnt">확인 ' + n + '</span>' : '');
+	}
 	function teamsPane() {
-		var at = attrsPrevCur();
-		var h = '<section class="mpx-card" id="mpx-teams"><div class="mpx-card-h"><h2>팀스에서 가져오기</h2><span class="mpx-hint">' + esc(mon(at[1])) + ' 지급 = ' + at.map(function (a) { return mon(a); }).join('·') + ' 귀속 · 시트 수집 칸에 글자 있는 곳만 · 팀스에서 마감된 자료만</span></div>';
-		h += '<div class="mpx-actions"><button type="button" class="mpx-btn is-primary" disabled>' + esc(mon(at[1])) + ' 지급 급여 모두 가져오기</button><span class="mpx-hint">준비 중 · 설정 › 팀스 연결에 토큰을 넣고 팀스 IP 등록이 끝나면 쓸 수 있어요</span></div>';
+		var at = attrsPrevCur(), T = D.teams || {}, tg = T.targets || [];
+		var h = '<section class="mpx-card" id="mpx-teams"><div class="mpx-card-h"><h2>팀스에서 가져오기</h2><span class="mpx-hint">' + esc(mon(at[1])) + ' 지급 = ' + at.map(function (a) { return mon(a); }).join('·') + ' 귀속 · 시트 수집 칸에 글자가 있는 곳만 · 팀스에서 마감된 자료만 · 가져와도 바로 바꾸지 않고 결과 창에서 고른 것만 반영</span></div>';
+		if (!T.ready) {
+			h += '<div class="mpx-actions"><button type="button" class="mpx-btn is-primary" disabled>' + esc(mon(at[1])) + ' 지급 급여 모두 가져오기</button><span class="mpx-hint">팀스 토큰이 아직 없어요 · ' + (ADMIN ? '<a href="' + esc(url({ view: 'config', tab: 'teams' })) + '">설정 › 팀스 연결</a>에서 넣어 주세요' : '관리자에게 설정을 부탁해 주세요') + '</span></div>';
+			return h + '</section>';
+		}
+		if (TM.run) {
+			var pct = TM.total ? Math.round(TM.i / TM.total * 100) : 0, cur = TM.list[TM.cur];
+			h += '<div class="mpx-actions"><span class="mpx-prog" style="flex:1"><span><span style="width:' + pct + '%"></span></span>' + TM.i + ' / ' + TM.total + '곳</span><button type="button" class="mpx-btn" data-tact="stop">' + (TM.stop ? '멈추는 중…' : '멈추기') + '</button></div>';
+			h += '<p class="mpx-hint">' + (cur ? '지금: ' + esc(cur.company) + ' · ' + esc(mon(cur.attr)) + ' 귀속 · ' : '') + '한 곳씩 차례로 불러요 · 이 화면을 닫으면 멈춰요</p>';
+			return h + '</section>';
+		}
+		h += '<div class="mpx-actions"><button type="button" class="mpx-btn is-primary" data-tact="go"' + (tg.length ? '' : ' disabled') + '>' + esc(mon(at[1])) + ' 지급 급여 모두 가져오기 (' + tg.length + '곳)</button>'
+			+ (T.server === 'dev' ? '<span class="mpx-badge" style="background:#fdf0d5;color:#8a5a00">개발 서버</span>' : '')
+			+ (T.skipped ? '<span class="mpx-hint">규칙이 "가져오지 않음"인 ' + T.skipped + '곳은 뺌</span>' : '') + '</div>';
+		var c = tCount(), done = Object.keys(TM.res).length;
+		if (done) {
+			h += '<div class="mpx-actions">' + ['ask', 'err', 'new', 'auto', 'same', 'none'].filter(function (k) { return c[k]; }).map(function (k) { return tBadge(k) + ' ' + c[k]; }).join(' · ')
+				+ (TM.applied >= 0 ? ' · <b>반영함 ' + TM.applied + '곳</b>' : '') + '<button type="button" class="mpx-btn is-small" data-tact="open">결과 보기</button></div>';
+		} else if (T.last) {
+			h += '<p class="mpx-hint">지난번 ' + esc(dt(T.last.at).slice(5)) + ' · 반영 ' + T.last.applied + '곳</p>';
+		}
 		return h + '</section>';
+	}
+	function tPaint() {
+		var el = document.getElementById('mpx-teams');
+		if (el) el.outerHTML = teamsPane();
+		var tab = document.querySelector('[data-act="umode"][data-v="teams"]');
+		if (tab) tab.innerHTML = '팀스 가져오기' + teamsBadge();
+		if (TM.modal) tPop();
+	}
+	function tFetch(idx, first, done) {
+		var t = TM.list[idx];
+		call('procMoonsterPayrollTeamsFetch', { bizno: t.bizno, attr: t.attr, company: t.company, status: t.status, first: first ? 'Y' : '' }, function (d) {
+			TM.res[idx] = { kind: d.kind || 'err', why: d.why || '', key: d.key || '', warn: d.warn || 0, rid: d.request_id || '' };
+			if (d.kind === 'new' || d.kind === 'auto') TM.pick[idx] = true; else delete TM.pick[idx];
+			done();
+		}, function (d) {
+			TM.res[idx] = { kind: 'err', why: d.message || '불러오지 못했어요', key: '' };
+			delete TM.pick[idx];
+			done();
+		});
+	}
+	function tRun(idxs, first) {
+		TM.run = true; TM.stop = false; TM.i = 0; TM.total = idxs.length;
+		var order = idxs.slice(), pos = 0;
+		var step = function () {
+			if (TM.stop || pos >= order.length) { TM.run = false; TM.i = TM.total; tPaint(); tPop(); return; }
+			var idx = order[pos++];
+			TM.cur = idx;
+			TM.i = pos - 1;
+			tPaint();
+			tFetch(idx, first && pos === 1, function () { setTimeout(step, 150); });
+		};
+		step();
+	}
+	function tRow(i) {
+		var t = TM.list[i], r = TM.res[i], can = r.kind === 'new' || r.kind === 'auto' || r.kind === 'ask';
+		return '<tr><td>' + (can ? '<input type="checkbox" data-tact="pick" data-i="' + i + '"' + (TM.pick[i] ? ' checked' : '') + ' aria-label="' + esc(t.company) + ' 반영">' : '') + '</td>'
+			+ '<td><a href="' + esc(detailUrl(t.bizno)) + '" target="_blank" rel="noopener">' + esc(t.company) + '</a><br><span class="mpx-hint">' + esc(t.bizno) + '</span></td><td>' + esc(mon(t.attr)) + ' 귀속<br>' + badge(t.status, t.word) + '</td>'
+			+ '<td>' + tBadge(r.kind) + (r.warn ? ' <span class="mpx-hint">팀스 확인 코드 ' + r.warn + '</span>' : '') + '</td><td class="mpx-hint">' + esc(r.why) + '</td></tr>';
+	}
+	function tTable(idxs) {
+		return '<div class="mpx-scroll"><table class="mpx-tbl2"><thead><tr><th>반영</th><th>사업장</th><th>귀속월 · 시트</th><th>결과</th><th>내용</th></tr></thead><tbody>' + idxs.map(tRow).join('') + '</tbody></table></div>';
+	}
+	function tPop() {
+		var all = Object.keys(TM.res).map(Number).sort(function (a, b) { return a - b; });
+		if (!all.length) return;
+		var top = all.filter(function (i) { var k = TM.res[i].kind; return k === 'ask' || k === 'err'; });
+		var rest = all.filter(function (i) { return top.indexOf(i) < 0; });
+		var shown = rest.filter(function (i) { return TM.kinds[TM.res[i].kind]; });
+		var c = tCount(), npick = Object.keys(TM.pick).length, nerr = c.err || 0;
+		var h = '<div class="mpx-dialog-h"><b>팀스 가져오기 결과 · ' + all.length + '곳</b>' + (TM.run ? '<span class="mpx-hint">가져오는 중 ' + TM.i + '/' + TM.total + '</span>' : '') + '</div>';
+		h += '<p class="mpx-hint">아직 아무것도 바꾸지 않았어요 · 체크한 곳만 반영해요 · 새 자료·다름(규칙상 미리 체크)은 체크돼 있고, 확인 필요는 직접 골라 주세요</p>';
+		h += '<div class="mpx-svbar">' + ['ask', 'err', 'new', 'auto', 'same', 'none'].filter(function (k) { return c[k]; }).map(function (k) { return tBadge(k) + ' ' + c[k]; }).join(' ') + '</div>';
+		if (top.length) {
+			if (c.ask) h += '<div class="mpx-svbar"><b>확인 필요 ' + c.ask + '곳</b><button type="button" class="mpx-btn is-small" data-tact="ask-all">확인 필요 모두 체크</button><button type="button" class="mpx-btn is-small" data-tact="ask-none">모두 해제</button></div>';
+			h += tTable(top);
+		} else {
+			h += '<p>확인 필요·오류 없음</p>';
+		}
+		if (rest.length) {
+			h += '<details class="mpx-svmore"' + (TM.more ? ' open' : '') + ' data-tact="more"><summary>자세히 보기 (나머지 ' + rest.length + '곳)</summary><div class="mpx-tgs">'
+				+ ['new', 'auto', 'same', 'none'].filter(function (k) { return c[k]; }).map(function (k) { return '<button type="button" class="mpx-tg' + (TM.kinds[k] ? ' is-on' : '') + '" aria-pressed="' + !!TM.kinds[k] + '" data-tact="kind" data-k="' + k + '">' + TK[k][0] + ' ' + c[k] + '</button>'; }).join('') + '</div>'
+				+ (shown.length ? tTable(shown) : '<p class="mpx-hint">고른 결과가 없어요</p>') + '</details>';
+		}
+		h += '<div class="mpx-svbar">' + (nerr && !TM.run ? '<button type="button" class="mpx-btn" data-tact="retry">오류만 다시 (' + nerr + ')</button>' : '')
+			+ '<button type="button" class="mpx-btn" data-tact="later">나중에</button>'
+			+ '<button type="button" class="mpx-btn is-primary" data-tact="apply"' + (npick && !TM.run ? '' : ' disabled') + '>체크한 ' + npick + '곳 반영하기</button></div>';
+		if (!TM.modal) {
+			TM.modal = document.createElement('div');
+			TM.modal.className = 'mpx-modal';
+			TM.modal.setAttribute('data-tact', 'bg');
+			TM.modal.innerHTML = '<div class="mpx-dialog is-sync mpx-tdlg" role="dialog" aria-modal="true" tabindex="-1"></div>';
+			document.getElementById('moonster-payroll').appendChild(TM.modal);
+			TM.modal.firstChild.innerHTML = h;
+			TM.modal.firstChild.focus();
+		} else {
+			TM.modal.firstChild.innerHTML = h;
+		}
+	}
+	function tClose() { if (TM.modal) { TM.modal.parentNode.removeChild(TM.modal); TM.modal = null; return true; } return false; }
+	function bindTeams() {
+		if (TM.bound) return;
+		TM.bound = true;
+		var root = document.getElementById('moonster-payroll');
+		root.addEventListener('click', function (e) {
+			var b = e.target.closest('[data-tact]');
+			if (!b) return;
+			var a = b.getAttribute('data-tact');
+			if (a === 'bg') { if (e.target === b) tClose(); return; }
+			if (a === 'go') {
+				TM.list = ((D.teams || {}).targets || []).slice(); TM.res = {}; TM.pick = {}; TM.applied = -1;
+				var all = TM.list.map(function (x, i) { return i; });
+				tRun(all, true); return;
+			}
+			if (a === 'stop') { TM.stop = true; tPaint(); return; }
+			if (a === 'open') { tPop(); return; }
+			if (a === 'later') { tClose(); return; }
+			if (a === 'pick') { var i = +b.getAttribute('data-i'); if (b.checked) TM.pick[i] = true; else delete TM.pick[i]; tPop(); tPaint(); return; }
+			if (a === 'ask-all' || a === 'ask-none') { Object.keys(TM.res).forEach(function (i) { if (TM.res[i].kind === 'ask') { if (a === 'ask-all') TM.pick[i] = true; else delete TM.pick[i]; } }); tPop(); return; }
+			if (a === 'kind') { var k = b.getAttribute('data-k'); TM.kinds[k] = !TM.kinds[k]; TM.more = true; tPop(); return; }
+			if (a === 'retry') { var errs = Object.keys(TM.res).map(Number).filter(function (i) { return TM.res[i].kind === 'err'; }); tRun(errs, false); return; }
+			if (a === 'apply') {
+				var keys = Object.keys(TM.pick).map(function (i) { return (TM.res[i] || {}).key; }).filter(Boolean);
+				b.disabled = true; b.textContent = '반영하는 중…';
+				call('procMoonsterPayrollTeamsApply', { keys: keys.join(','), total: TM.list.length }, function (d) {
+					TM.applied = d.applied || 0;
+					location.href = url({ part: 'upload' });
+				}, function (d) { b.disabled = false; b.textContent = '다시 반영하기'; alert(d.message || '반영하지 못했어요'); });
+				return;
+			}
+		});
+		root.addEventListener('toggle', function (e) { if (e.target.getAttribute && e.target.getAttribute('data-tact') === 'more') TM.more = e.target.open; }, true);
+		escHooks.push(function () { return !TM.run && tClose(); });
+		window.addEventListener('beforeunload', function (e) { if (TM.run) { e.preventDefault(); e.returnValue = ''; } });
 	}
 
 	function savesTab(s) {
@@ -795,6 +935,7 @@
 	}
 	function bindUpload() {
 		bindCombo();
+		bindTeams();
 		app.addEventListener('change', function (e) {
 			var t = e.target;
 			if (!t.matches || !t.matches('select[data-plan]')) return;
