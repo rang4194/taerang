@@ -186,10 +186,11 @@ class Front extends Base
 			$data['pending'] = $this->_pendingList($job, $board);
 			$data['unknown'] = $_SESSION['moonster_payroll_unknown'] ?? [];
 			$data['unknown_attr'] = $_SESSION['moonster_payroll_unknown_attr'] ?? '';
-			$data['saves'] = array_map(function ($l) {
+			// 최근 저장 기록: 관리자만, 최근 20건
+			$data['saves'] = !$is_admin ? null : array_map(function ($l) {
 				$d = json_decode((string)$l->detail, true) ?: [];
 				return ['at' => (string)$l->regdate, 'nick' => (string)$l->nick, 'bizno' => (string)$l->bizno, 'company' => (string)($d['company'] ?? ''), 'attr' => (string)($d['attr'] ?? '')];
-			}, Db::logs('save', '', 30));
+			}, Db::logs('save', '', 20));
 		}
 		if ($screen === 'detail')
 		{

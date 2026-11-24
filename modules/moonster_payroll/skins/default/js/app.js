@@ -594,16 +594,16 @@
 	}
 	// 최근 저장 기록 (누가·언제·사업장·귀속월 + 상세 보기)
 	function savesSection() {
-		var list = D.saves || [];
-		var open = (D.prefs || {}).saves_open !== 'N';
-		var h = '<section class="mpx-card mpx-saves' + (open ? ' is-open' : '') + '"><button type="button" class="mpx-fold" data-act="fold-saves" aria-expanded="' + open + '"><span class="mpx-fold-a" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><h2>최근 저장 기록</h2><span class="mpx-hint">최근 ' + list.length + '건 · 모든 직원</span><span class="mpx-hint mpx-fold-h">' + (open ? '눌러서 접기' : '눌러서 펼치기') + '</span></button>';
+		if (!ADMIN || !D.saves) return '';
+		var list = D.saves;
+		var open = (D.prefs || {}).saves_open === 'Y';
+		var h = '<section class="mpx-card mpx-saves' + (open ? ' is-open' : '') + '"><button type="button" class="mpx-fold" data-act="fold-saves" aria-expanded="' + open + '"><span class="mpx-fold-a" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><h2>최근 저장 기록</h2><span class="mpx-hint">관리자만 · 최근 ' + list.length + '건</span><span class="mpx-hint mpx-fold-h">' + (open ? '눌러서 접기' : '눌러서 펼치기') + '</span></button>';
 		if (open) {
 			if (!list.length) h += '<p class="mpx-empty">아직 저장한 기록이 없어요</p>';
 			else {
-				h += '<div class="mpx-stable"><div class="mpx-str is-head"><span>저장 시각</span><span>저장한 사람</span><span>사업장</span><span>귀속월</span><span></span></div>';
+				h += '<div class="mpx-slist">';
 				list.forEach(function (x) {
-					var t = dt(x.at);
-					h += '<div class="mpx-str"><span class="mpx-num">' + esc(t.slice(5)) + '</span><span>' + esc(x.nick || '-') + '</span><b>' + esc(x.company || x.bizno) + '</b><span>' + esc(x.attr ? mon(x.attr) : '') + '</span><a href="' + esc(detailUrl(x.bizno)) + '">상세 보기 ›</a></div>';
+					h += '<a href="' + esc(detailUrl(x.bizno)) + '"><span class="mpx-num">' + esc(dt(x.at).slice(5)) + '</span><span>' + esc(x.nick || '-') + '</span><b>' + esc(x.company || x.bizno) + (x.attr ? ' · ' + esc(mon(x.attr)) : '') + '</b><span aria-hidden="true">›</span></a>';
 				});
 				h += '</div>';
 			}
@@ -697,7 +697,7 @@
 			}
 			if (a === 'fold-saves') {
 				D.prefs = D.prefs || {};
-				D.prefs.saves_open = D.prefs.saves_open === 'N' ? 'Y' : 'N';
+				D.prefs.saves_open = D.prefs.saves_open === 'Y' ? 'N' : 'Y';
 				renderUpload();
 				call('procMoonsterPayrollSavePref', { key: 'saves_open', value: D.prefs.saves_open });
 				return;
