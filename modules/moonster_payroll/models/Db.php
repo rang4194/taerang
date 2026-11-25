@@ -17,6 +17,9 @@ use Rhymix\Framework\Security;
  */
 class Db
 {
+	/** 저장하지 않는 칸 (근로 엑셀의 사원코드·부서·직급) */
+	public const NO_SAVE_HEADS = ['사원코드', '사번', '부서', '직급', '직위'];
+
 	public const TABLES = ['moonster_payroll_file', 'moonster_payroll_person', 'moonster_payroll_dict', 'moonster_payroll_log', 'moonster_payroll_gauth'];
 
 	/** 급여 자료 DB 파일이 연결돼 있는지 (0.18.0~ 급여 자료는 라이믹스 DB가 아니라 DB 파일에) */
@@ -177,7 +180,17 @@ class Db
 				foreach ($tab['people'] ?? [] as $p)
 				{
 					$rrn = preg_replace('/[^0-9]/', '', (string)($p['rrn_full'] ?? ''));
-					[$plain, $secret] = self::splitSecret((array)($p['cells'] ?? []));
+					// 사원코드·부서·직급은 저장하지 않음 (사용자 결정 11-25)
+					$cells = (array)($p['cells'] ?? []);
+					foreach (array_keys($cells) as $ck)
+					{
+						if (in_array(preg_replace('/\s+/u', '', (string)$ck), self::NO_SAVE_HEADS, true))
+						{
+							unset($cells[$ck]);
+						}
+					}
+					$p['code'] = $p['dept'] = $p['rank'] = '';
+					[$plain, $secret] = self::splitSecret($cells);
 					$items = $p;
 					unset($items['rrn_full'], $items['rrn'], $items['cells']);
 					self::exec('INSERT INTO moonster_payroll_person (person_srl, file_srl, income_type, row_no, emp_code, name, rrn_enc, rrn_mask, dept, `rank`, pay, ded, net, tax, attr_raw, paid_raw, items, cells, secret_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
