@@ -7,7 +7,7 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
  *
  *  - 양식: 설정 › 기본에서 올린 것이 있으면 그것, 없으면 모듈에 들어 있는 빈 양식 (tpl/*.xlsx)
  *  - 합산(두 귀속월): 한 탭에 귀속월 순서로 줄을 나눔 (두 달 받은 사람은 두 줄)
- *  - 사업소득 지급일·영수일자: 파일에 날짜가 있으면 그대로, 없으면 전달 귀속분 = 지급월 5일, 그 달 귀속분 = 지급월 25일 (설정에서 바꿈)
+ *  - 사업·기타소득 지급일·영수일자: 파일에 날짜가 있으면 그대로, 없으면 전달 귀속분 = 지급월 5일, 그 달 귀속분 = 지급월 25일 (설정에서 바꿈)
  *  - 일용: 귀속월은 줄마다 그 귀속월, 지급월이 비었으면 지급월
  *  - 기타소득: 양식 준비 전이라 만들지 않음 (BLOCKED)
  */
@@ -107,8 +107,9 @@ class Export
 						$extra[$k] = ($extra[$k] ?? 0) + 1;
 					}
 				}
-				if ($type === 'biz')
+				if ($type === 'biz' || $type === 'etc')
 				{
+					// 기타소득도 사업소득과 같은 지급일 규칙 (팀스 EXCEL_RULE 과 같게, 11-25)
 					$date = self::bizDate((string)$attr, $pay, $day_prev, $day_cur);
 					// 귀속년월은 저장한 귀속월로 늘 덮음 (합산 줄 구분) · 지급일은 파일에 있으면 그대로, 합산 파일이면 늘 규칙 날짜 (0.18.0)
 					foreach (['귀속년월' => (string)$attr, '지급년월일' => $date, '영수일자' => $date] as $h => $fill)
@@ -130,14 +131,6 @@ class Export
 						{
 							$out[$name] = $fill;
 						}
-					}
-				}
-				elseif ($type === 'etc')
-				{
-					$name = $tpl_norm['귀속년월'] ?? null;
-					if ($name !== null)
-					{
-						$out[$name] = (string)$attr;
 					}
 				}
 				$rows[] = $out;
@@ -333,7 +326,7 @@ class Export
 			{
 				$bad[] = $who . ' · 귀속월 ' . ($ga !== '' ? $ga : '빈칸');
 			}
-			$need = $type === 'biz' ? ['지급년월일', '영수일자'] : ($type === 'daily' ? ['지급월', '근무일수'] : []);
+			$need = ($type === 'biz' || $type === 'etc') ? ['지급년월일', '영수일자'] : ($type === 'daily' ? ['지급월', '근무일수'] : []);
 			foreach ($need as $h)
 			{
 				if (trim((string)($g['cells'][$h] ?? '')) === '')

@@ -192,9 +192,11 @@ class Teams
 	/**
 	 * T-7 응답 → 팀스 엑셀(SmartA 양식)과 같은 모양의 xlsx (Analyzer 로 엑셀 업로드와 똑같이 읽음)
 	 * @return array [근로 줄 번호 => 주민번호] (근로 탭에는 주민번호 칸이 없어 따로 넘김)
+	 * @param array|null $extra [근로 줄 번호 => ['emp_type' => employeeTypeCode, 'tax_free' => [기타수당 이름 => 참/거짓/null]]] (엑셀 칸이 없어 따로 넘김)
 	 */
-	public static function toBook(array $data, string $dest): array
+	public static function toBook(array $data, string $dest, ?array &$extra = null): array
 	{
+		$extra = [];
 		$by = ['근로' => [], '사업' => [], '기타' => [], '일용' => []];
 		foreach ((array)($data['rows'] ?? []) as $r)
 		{
@@ -252,7 +254,18 @@ class Teams
 		{
 			$e = (array)($r['earnings'] ?? []);
 			$d = (array)($r['deductions'] ?? []);
-			$line = [2 => (string)($r['name'] ?? ''), 4 => (string)($r['employeeTypeName'] ?? '')];
+			$etc = trim((string)($r['employeeTypeCode'] ?? ''));
+			$line = [2 => (string)($r['name'] ?? ''), 4 => Analyzer::EMP_TYPES[$etc] ?? (string)($r['employeeTypeName'] ?? '')];
+			$tf = [];
+			foreach ((array)($e['otherAllowances'] ?? []) as $a)
+			{
+				$k = trim((string)($a['name'] ?? ''));
+				if ($k !== '')
+				{
+					$tf[$k] = isset($a['taxFree']) && is_bool($a['taxFree']) ? $a['taxFree'] : null;
+				}
+			}
+			$extra[$row] = ['emp_type' => $etc, 'tax_free' => $tf];
 			$vals = ['기본급' => $e['basicSalary'] ?? null, '상여' => $e['bonus'] ?? null, '식대' => $e['meal'] ?? null, '자가운전' => $e['driving'] ?? null];
 			foreach ((array)($e['otherAllowances'] ?? []) as $a)
 			{

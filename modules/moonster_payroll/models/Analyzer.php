@@ -97,6 +97,36 @@ class Analyzer
 		return is_numeric($s) ? (int)round((float)$s) : 0;
 	}
 
+	/** 사원 구분 (팀스 employeeTypeCode 와 같은 숫자) => 엑셀 직급 칸 글자 */
+	public const EMP_TYPES = ['1' => '직원', '2' => '임원', '21' => '직원(직계가족)', '22' => '임원(직계가족)', '99' => '대표'];
+
+	/**
+	 * 엑셀 직급 글자 → 사원 구분 숫자 (대표 99 / 임원 2 / 직원 1, '직계'가 있으면 22·21, 그 밖·빈칸 '')
+	 * 직급 글자 자체는 저장하지 않고 이 숫자만 저장 (11-25)
+	 */
+	public static function empType(string $rank): string
+	{
+		$n = self::normHead($rank);
+		if ($n === '')
+		{
+			return '';
+		}
+		$family = mb_strpos($n, '직계') !== false;
+		if (mb_strpos($n, '대표') !== false)
+		{
+			return '99';
+		}
+		if (mb_strpos($n, '임원') !== false)
+		{
+			return $family ? '22' : '2';
+		}
+		if (mb_strpos($n, '직원') !== false)
+		{
+			return $family ? '21' : '1';
+		}
+		return '';
+	}
+
 	/**
 	 * 주민번호 가리기: 9001011234567 => 900101-1******
 	 */
@@ -629,6 +659,7 @@ class Analyzer
 				'name' => $name,
 				'dept' => trim($cells[$c_dept] ?? ''),
 				'rank' => trim($cells[$c_rank] ?? ''),
+				'emp_type' => self::empType((string)($cells[$c_rank] ?? '')),
 				'pay' => self::num($cells[$c_pay] ?? 0),
 				'ded' => self::num($cells[$c_ded] ?? 0),
 				'net' => self::num($cells[$c_net] ?? 0),
@@ -677,7 +708,7 @@ class Analyzer
 
 			// 4대보험: 급여가 있는데 전부 0 / 일부만
 			$ins_nonzero = array_filter($p['ins']);
-			$is_ceo = mb_strpos($p['rank'], '대표') !== false;
+			$is_ceo = $p['emp_type'] === '99';
 			if ($p['pay'] > 0 && !$ins_nonzero)
 			{
 				$p['flags'][] = ['level' => 'info', 'text' => '4대보험 0원'];
