@@ -10,13 +10,14 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
  */
 class Dict
 {
-	public const STATUSES = ['작업 필요', '재작업', '신고 대기', '완료', '대상 아님', '참고'];
+	public const STATUSES = ['작업 필요', '작성 대기', '재작업', '신고 대기', '완료', '대상 아님', '참고'];
 	public const ALLOW_TYPES = ['과세', '제출비과세', '미제출비과세'];
 	public const KINDS = ['word', 'memo', 'allow'];
 
 	/** 상태 색 [바탕, 글자, 점] */
 	public const COLORS = [
 		'작업 필요' => ['#e6effc', '#1f4f99', '#2f6fd6'],
+		'작성 대기' => ['#e2edf1', '#345564', '#688b9a'],
 		'재작업' => ['#fdeedf', '#8a4300', '#e07a1f'],
 		'신고 대기' => ['#fdf5d6', '#6b5200', '#d9a800'],
 		'완료' => ['#e3f4e8', '#1d6b3a', '#2e9c57'],
@@ -39,8 +40,8 @@ class Dict
 			['퇴직소득', '퇴직소득, 중간정산'], ['수정·기한후', '수정신고, 기한후'], ['납부', '차액납부, 납부'],
 		],
 		'allow' => [
-			['기본급', '과세', 'N'], ['상여', '과세', 'N'], ['연장근로수당', '제출비과세', 'N'], ['야간근로수당', '제출비과세', 'N'],
-			['보육수당', '제출비과세', 'Y'], ['연구활동비', '제출비과세', 'N'], ['식대', '미제출비과세', 'Y'], ['자가운전', '미제출비과세', 'Y'],
+			['기본급', '과세', 'N'], ['상여', '과세', 'N'], ['식대', '제출비과세', 'N'],
+			['자가운전', '미제출비과세', 'N'], ['기타수당1', '과세', 'N'], ['기타수당2', '과세', 'N'],
 		],
 	];
 
@@ -90,7 +91,7 @@ class Dict
 		$rows = [];
 		if (Db::tablesReady())
 		{
-			foreach (Db::all('SELECT * FROM moonster_payroll_dict WHERE kind = ? ORDER BY list_order, dict_srl', [$kind]) as $r)
+			foreach (Db::all("SELECT * FROM moonster_payroll_dict WHERE kind = ? AND bizno = '' ORDER BY list_order, dict_srl", [$kind]) as $r)
 			{
 				$rows[] = [
 					'dict_srl' => (int)$r->dict_srl, 'name' => (string)$r->name, 'value' => (string)$r->value,
@@ -111,7 +112,7 @@ class Dict
 		$member_srl = (int)($me->member_srl ?? 0);
 		$nick = mb_substr((string)($me->nick_name ?? ''), 0, 80);
 		$old = [];
-		foreach (Db::all('SELECT * FROM moonster_payroll_dict WHERE kind = ?', [$kind]) as $r)
+		foreach (Db::all("SELECT * FROM moonster_payroll_dict WHERE kind = ? AND bizno = ''", [$kind]) as $r)
 		{
 			$old[(string)$r->name] = $r;
 		}
@@ -137,7 +138,7 @@ class Dict
 			$clean[$name] = ['name' => mb_substr($name, 0, 200), 'value' => $value, 'tags' => $tags, 'inc' => ($item['inc'] ?? 'N') === 'Y' ? 'Y' : 'N', 'words' => $words];
 		}
 		$changes = [];
-		Db::exec('DELETE FROM moonster_payroll_dict WHERE kind = ?', [$kind]);
+		Db::exec("DELETE FROM moonster_payroll_dict WHERE kind = ? AND bizno = ''", [$kind]);
 		$order = 0;
 		foreach ($clean as $name => $c)
 		{
@@ -148,7 +149,7 @@ class Dict
 				$changes[] = ($o ? '고침 ' : '추가 ') . $name . ($c['value'] !== '' ? ' → ' . $c['value'] : '') . ($c['words'] !== '' ? ' (' . $c['words'] . ')' : '');
 			}
 			Db::exec('INSERT INTO moonster_payroll_dict (dict_srl, kind, name, value, tags, inc, words, list_order, member_srl, nick, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-				(int)getNextSequence(), $kind, $c['name'], $c['value'], $c['tags'], $c['inc'], $c['words'], ++$order,
+				Store::seq(), $kind, $c['name'], $c['value'], $c['tags'], $c['inc'], $c['words'], ++$order,
 				$same ? (int)$o->member_srl : $member_srl, $same ? (string)$o->nick : $nick, $same ? (string)$o->updated : date('YmdHis'),
 			]);
 		}
@@ -244,24 +245,62 @@ class Dict
 	/**
 	 * 수당 칸 이름 → 종류 ('' = 표에 없음 = 처음 본 수당, 과세로 계산)
 	 */
-	public static function allowType(string $head): string
+	public static function allowType(string $head, string $bizno = ''): string
 	{
-		$n = self::norm($head);
-		foreach (self::get('allow') as $r)
+		if ($bizno !== '' && isset(self::allowExceptions()[$head][$bizno]))
 		{
-			if (self::norm($r['name']) === $n)
-			{
-				return $r['value'];
-			}
+			return self::allowExceptions()[$head][$bizno];
 		}
 		foreach (self::get('allow') as $r)
 		{
-			if ($r['inc'] === 'Y' && $r['name'] !== '' && mb_strpos($n, self::norm($r['name'])) !== false)
+			if ($r['name'] === $head)
 			{
 				return $r['value'];
 			}
 		}
 		return '';
+	}
+
+	public static function allowExceptions(): array
+	{
+		if (!isset(self::$cache['allow_exceptions']))
+		{
+			$out = [];
+			foreach (Db::all("SELECT name, bizno, value FROM moonster_payroll_dict WHERE kind = 'allow' AND bizno <> '' ORDER BY dict_srl") as $row)
+			{
+				$out[$row->name][$row->bizno] = $row->value;
+			}
+			self::$cache['allow_exceptions'] = $out;
+		}
+		return self::$cache['allow_exceptions'];
+	}
+
+	public static function changeAllowException(string $name, string $bizno, string $value, bool $all): void
+	{
+		$db = Store::pdo();
+		$db->beginTransaction();
+		try
+		{
+			if ($all)
+			{
+				Db::exec("DELETE FROM moonster_payroll_dict WHERE kind = 'allow' AND name = ? AND bizno <> ''", [$name]);
+			}
+			else
+			{
+				Db::exec("DELETE FROM moonster_payroll_dict WHERE kind = 'allow' AND name = ? AND bizno = ?", [$name, $bizno]);
+				if ($value !== '')
+				{
+					Db::exec("INSERT INTO moonster_payroll_dict (dict_srl, kind, name, bizno, value, updated) VALUES (?, 'allow', ?, ?, ?, ?)", [Store::seq(), $name, $bizno, $value, date('YmdHis')]);
+				}
+			}
+			$db->commit();
+		}
+		catch (\Throwable $e)
+		{
+			$db->rollBack();
+			throw $e;
+		}
+		unset(self::$cache['allow_exceptions']);
 	}
 
 	/**

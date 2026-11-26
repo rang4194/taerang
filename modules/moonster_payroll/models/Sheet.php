@@ -3,7 +3,12 @@
 namespace Rhymix\Modules\Moonster_Payroll\Models;
 
 /**
- * 구글 시트(비공개)에서 신고 대상 사업장 읽기 — Sheets API + 서비스 계정 (composer 없이 openssl JWT)
+ * 구글 시트(비공개)에서 사업장 목록 읽기 — Sheets API, 누른 회원 본인 구글 계정(OAuth)으로 (0.17.1~ 서비스 계정 없음)
+ *
+ * 보관본 (files/moonster_payroll/cache/sheet_*.json):
+ *  - 화면은 늘 보관본만 씀. 시트는 [시트 업데이트하기]를 누를 때만 읽음 (작업 중 화면이 바뀌지 않게)
+ *  - 읽은 새 값은 먼저 *.pending.json 에 두고, 회원이 고른 사업장만 보관본에 반영 (SheetSync)
+ *  - 뒤에서 10분마다 바뀜 확인만 (pending 공용, 10분 안이면 다시 안 읽음)
  *
  * 시트 구조 (탭 '2026'):
  *  - 3~5행 다단 머리글(병합), 6행 필터행, 7행부터 자료
@@ -14,12 +19,12 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
  *  - 사업자등록번호 빈 행 제외
  *  - 블록 '수집' 칸에 글자가 있으면 그 블록 신고 의무 있음
  *  - N월 신고 = (N-1월귀속 N-1월지급) + (N-2월귀속 N-1월지급)
- * 시트는 읽기만 한다 (scope spreadsheets.readonly).
+ * 시트에 쓰는 것은 관리자 마감 표시 한 칸뿐 (writeCell).
  */
 class Sheet
 {
-	public const SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
-	public const CACHE_SECONDS = 600;
+	/** 뒤에서 바뀜 확인할 때 새로 읽은 값(pending)을 다시 쓰는 시간(초) */
+	public const PENDING_SECONDS = 600;
 
 	/**
 	 * 수집 값이 이 글자를 담고 있으면 '확인' 배지 (목록에는 남김)
@@ -28,131 +33,49 @@ class Sheet
 
 	protected $config;
 
+	/** @var string 시트를 읽을 회원 구글 액세스 토큰 (새로 읽을 때만) */
+	protected $token = '';
+
+	/** @var array|null 보관본 대신 쓸 값 (바뀜 비교용) */
+	protected $preset = null;
+
 	/**
-	 * @param object $config sheet_id, sheet_tab, key_path
+	 * @param object $config sheet_id, sheet_tab
 	 */
 	public function __construct(object $config)
 	{
 		$this->config = $config;
 	}
 
-	public static function cacheDir(): string
+	public function withToken(string $token): self
 	{
-		return Job::root() . 'cache/';
+		$this->token = $token;
+		return $this;
+	}
+
+	public function useData(?array $data): self
+	{
+		$this->preset = $data;
+		return $this;
 	}
 
 	/**
-	 * 신고월(YYYYMM) 대상 사업장 목록
-	 *
-	 * @return array ['rows' => [...], 'blocks' => [...], 'fetched' => time, 'total' => 사업자번호 있는 행 수]
-	 * @throws \Exception
+	 * 지급월에 맞는 탭으로 정하기
 	 */
-	public function reportTargets(string $ym_report, bool $refresh = false, bool $allow_stale = false): array
+	public function forPay(string $ym_pay): self
 	{
-		$y = (int)substr($ym_report, 0, 4);
-		$n = (int)substr($ym_report, 4, 2);
-		$pay = self::shiftMonth($y, $n, -1);
-		$attr2 = self::shiftMonth($y, $n, -2);
-		$this->config->sheet_tab_resolved = Config::tabFor($this->config, sprintf('%04d%02d', $pay[0], $pay[1]));
+		$this->config->sheet_tab_resolved = Config::tabFor($this->config, $ym_pay);
+		return $this;
+	}
 
-		$data = $this->values($refresh, $allow_stale);
-		$values = $data['values'];
-		$wanted = [
-			['attr' => $pay, 'pay' => $pay],
-			['attr' => $attr2, 'pay' => $pay],
-		];
+	public function tab(): string
+	{
+		return trim((string)($this->config->sheet_tab_resolved ?? $this->config->sheet_tab ?? ''));
+	}
 
-		$head = $this->_header($values);
-		$blocks = [];
-		foreach ($wanted as $w)
-		{
-			$block = $this->_findBlock($head, $w['attr'], $w['pay']);
-			$block['attr'] = sprintf('%04d%02d', $w['attr'][0], $w['attr'][1]);
-			$block['pay'] = sprintf('%04d%02d', $w['pay'][0], $w['pay'][1]);
-			$block['label'] = $w['attr'][1] . '월귀속 ' . $w['pay'][1] . '월지급';
-			$blocks[] = $block;
-		}
-		if (!array_filter($blocks, function ($b) { return $b['found']; }))
-		{
-			throw new \Exception('시트에서 ' . $blocks[0]['label'] . ' / ' . $blocks[1]['label'] . ' 블록을 찾지 못했습니다. 탭 이름과 머리글을 확인해 주세요.');
-		}
-
-		$c_bizno = $this->_fixedCol($head, ['사업자등록번호', '사업자번호']);
-		$c_name = $this->_fixedCol($head, ['사업자명', '상호', '업체명']);
-		$c_ceo = $this->_fixedCol($head, ['대표명', '대표자', '대표']);
-		$c_state = $this->_fixedCol($head, ['고객상태', '상태']);
-		$c_no = $this->_fixedCol($head, ['순서', '번호']);
-		if ($c_bizno < 0)
-		{
-			throw new \Exception("시트에서 '사업자등록번호' 열을 찾지 못했습니다.");
-		}
-
-		$rows = [];
-		$total = 0;
-		foreach ($values as $i => $row)
-		{
-			if ($i < $head['data_start'])
-			{
-				continue;
-			}
-			$bizno = preg_replace('/[^0-9]/', '', (string)($row[$c_bizno] ?? ''));
-			if ($bizno === '')
-			{
-				continue;
-			}
-			$total++;
-			$item = [
-				'sheet_row' => $i + 1,
-				'no' => $c_no >= 0 ? trim((string)($row[$c_no] ?? '')) : '',
-				'bizno' => $bizno,
-				'company' => $c_name >= 0 ? trim((string)($row[$c_name] ?? '')) : '',
-				'ceo' => $c_ceo >= 0 ? trim((string)($row[$c_ceo] ?? '')) : '',
-				'state' => $c_state >= 0 ? trim((string)($row[$c_state] ?? '')) : '',
-				'blocks' => [],
-				'special' => false,
-			];
-			foreach ($blocks as $bi => $block)
-			{
-				if (!$block['found'])
-				{
-					continue;
-				}
-				$collect = trim((string)($row[$block['cols']['수집']] ?? ''));
-				if ($collect === '')
-				{
-					continue;
-				}
-				$kinds = [];
-				foreach ($block['cols'] as $label => $c)
-				{
-					if ($label === '수집')
-					{
-						continue;
-					}
-					$v = trim((string)($row[$c] ?? ''));
-					if ($v !== '' && $v !== '0' && $v !== '-')
-					{
-						$kinds[$label] = $v;
-					}
-				}
-				$special = self::isSpecial($collect);
-				$item['special'] = $item['special'] || $special;
-				$item['blocks'][$bi] = [
-					'attr' => $block['attr'],
-					'pay' => $block['pay'],
-					'label' => $block['label'],
-					'collect' => $collect,
-					'special' => $special,
-					'kinds' => $kinds,
-				];
-			}
-			if ($item['blocks'])
-			{
-				$rows[] = $item;
-			}
-		}
-
-		return ['rows' => $rows, 'blocks' => $blocks, 'fetched' => $data['fetched'], 'total' => $total, 'hash' => $data['hash'] ?? '', 'stale' => !empty($data['stale'])];
+	public static function cacheDir(): string
+	{
+		return Job::root() . 'cache/';
 	}
 
 	/**
@@ -181,7 +104,7 @@ class Sheet
 		$y = (int)substr($ym_pay, 0, 4);
 		$m = (int)substr($ym_pay, 4, 2);
 		[$a_prev, $a_cur] = self::attrsForPay($ym_pay);
-		$this->config->sheet_tab_resolved = Config::tabFor($this->config, $ym_pay);
+		$this->forPay($ym_pay);
 		$data = $this->values($refresh, $allow_stale);
 		$values = $data['values'];
 		$head = $this->_header($values);
@@ -330,7 +253,7 @@ class Sheet
 			'labels' => [$a_prev => $blocks[$a_prev]['label'], $a_cur => $blocks[$a_cur]['label']],
 			'found' => [$a_prev => $blocks[$a_prev]['found'], $a_cur => $blocks[$a_cur]['found']],
 			'mmemo_found' => $c_mmemo >= 0,
-			'fetched' => $data['fetched'], 'hash' => $data['hash'] ?? '', 'stale' => !empty($data['stale']),
+			'fetched' => (int)($data['fetched'] ?? 0), 'hash' => $data['hash'] ?? '', 'stale' => false, 'meta' => $data['meta'] ?? [],
 			'hidden' => $hidden, 'total' => $total, 'tab' => $this->config->sheet_tab_resolved,
 		];
 	}
@@ -389,14 +312,13 @@ class Sheet
 	}
 
 	/**
-	 * 한 칸 읽기 (서비스 계정, 캐시 없이)
+	 * 한 칸 읽기 (회원 구글 토큰, 보관본 없이)
 	 * @throws \Exception
 	 */
-	public function readCell(string $tab, string $a1): string
+	public static function readCell(string $sheet_id, string $tab, string $a1, string $token): string
 	{
-		$token = $this->_accessToken();
 		$range = "'" . str_replace("'", "''", $tab) . "'!" . $a1;
-		$url = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode((string)$this->config->sheet_id) . '/values/' . rawurlencode($range) . '?valueRenderOption=FORMATTED_VALUE';
+		$url = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode($sheet_id) . '/values/' . rawurlencode($range) . '?valueRenderOption=FORMATTED_VALUE';
 		$res = self::_http('GET', $url, null, ['Authorization: Bearer ' . $token]);
 		if ($res['status'] !== 200)
 		{
@@ -406,13 +328,60 @@ class Sheet
 	}
 
 	/**
-	 * 시트 보관본 지우기 (마감 표시 뒤 새로 읽게)
+	 * 보관본 한 칸만 고치기 (마감 표시 뒤, 시트 전체를 다시 읽지 않고). 새로 읽어 둔 pending 에도 같이
+	 */
+	public function patchCell(int $sheet_row, string $col, string $value): void
+	{
+		$c = self::colIndex($col);
+		foreach ([$this->cacheFile(), $this->pendingFile()] as $file)
+		{
+			$data = self::_read($file);
+			if (!$data)
+			{
+				continue;
+			}
+			$r = $sheet_row - 1;
+			if (!isset($data['values'][$r]))
+			{
+				continue;
+			}
+			$row = $data['values'][$r];
+			for ($i = count($row); $i < $c; $i++)
+			{
+				$row[$i] = '';
+			}
+			$row[$c] = $value;
+			$data['values'][$r] = $row;
+			$data['hash'] = self::hashOf($data['values']);
+			self::_write($file, $data);
+		}
+	}
+
+	/**
+	 * 열 글자(A, AB) → 0부터 세는 번호
+	 */
+	public static function colIndex(string $col): int
+	{
+		$n = 0;
+		foreach (str_split(strtoupper($col)) as $ch)
+		{
+			$n = $n * 26 + (ord($ch) - 64);
+		}
+		return $n - 1;
+	}
+
+	/**
+	 * 시트 보관본 지우기 (설정에서 시트 주소를 바꿨을 때)
 	 */
 	public static function clearCache(): void
 	{
 		foreach (glob(self::cacheDir() . 'sheet_*.json') ?: [] as $f)
 		{
 			@unlink($f);
+		}
+		foreach (glob(self::cacheDir() . 'token_*.json') ?: [] as $f)
+		{
+			@unlink($f); // 예전 서비스 계정 토큰
 		}
 	}
 
@@ -574,107 +543,159 @@ class Sheet
 	}
 
 	/**
-	 * 탭 전체 값 (10분 캐시)
+	 * 탭 전체 값
+	 *  - $refresh = false : 보관본 (몇 시간이 지났어도 그대로). 없으면 코드 404 예외 (아직 안 불러옴)
+	 *  - $refresh = true  : 회원 토큰으로 시트를 새로 읽음 (보관본에 저장하지 않음 → SheetSync 가 정함)
 	 *
+	 * @return array ['values','fetched','hash','meta'?]
 	 * @throws \Exception
 	 */
-	/** 오래된 보관본이라도 먼저 보여 줄 수 있는 최대 시간(초). 그 안이면 화면은 바로, 새로 읽기는 뒤에서 */
-	public const STALE_SECONDS = 86400;
-
 	public function values(bool $refresh = false, bool $allow_stale = false): array
 	{
-		$sheet_id = trim((string)($this->config->sheet_id ?? ''));
-		$tab = trim((string)($this->config->sheet_tab_resolved ?? $this->config->sheet_tab ?? ''));
-		if ($sheet_id === '' || $tab === '')
+		if ($this->preset !== null)
 		{
-			throw new \Exception('관리자 설정에서 구글 시트 ID와 탭 이름을 넣어 주세요.');
+			return $this->preset;
 		}
-		$cache = self::cacheDir() . 'sheet_' . substr(sha1($sheet_id . '|' . $tab), 0, 16) . '.json';
-		$age = is_file($cache) ? time() - filemtime($cache) : PHP_INT_MAX;
-		if (!$refresh && ($age < self::CACHE_SECONDS || ($allow_stale && $age < self::STALE_SECONDS)))
+		if (trim((string)($this->config->sheet_id ?? '')) === '' || $this->tab() === '')
 		{
-			$data = json_decode((string)file_get_contents($cache), true);
-			if (is_array($data) && isset($data['values']))
+			throw new \Exception('설정 › 구글 시트에서 시트 주소와 탭 이름을 넣어 주세요.');
+		}
+		if (!$refresh)
+		{
+			$data = self::_read($this->cacheFile());
+			if (!$data)
 			{
-				$data['hash'] = $data['hash'] ?? sha1(json_encode($data['values'], JSON_UNESCAPED_UNICODE));
-				$data['stale'] = $age >= self::CACHE_SECONDS;
-				return $data;
+				throw new \Exception('아직 시트를 불러오지 않았어요.', 404);
 			}
+			return $data;
 		}
-
-		$token = $this->_accessToken();
-		$url = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode($sheet_id) . '/values/' . rawurlencode($tab) . '?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE';
-		$res = self::_http('GET', $url, null, ['Authorization: Bearer ' . $token]);
-		if ($res['status'] !== 200)
-		{
-			$msg = json_decode($res['body'], true)['error']['message'] ?? ('HTTP ' . $res['status']);
-			throw new \Exception('구글 시트(탭 ' . $tab . ')를 읽지 못했습니다: ' . $msg . ($res['status'] === 403 ? ' (서비스 계정에 시트 공유가 되어 있는지 확인)' : ''));
-		}
-		$json = json_decode($res['body'], true);
-		$data = ['values' => $json['values'] ?? [], 'fetched' => time()];
-		$data['hash'] = sha1(json_encode($data['values'], JSON_UNESCAPED_UNICODE));
-		if (!is_dir(self::cacheDir()))
-		{
-			@mkdir(self::cacheDir(), 0755, true);
-		}
-		@file_put_contents($cache, json_encode($data, JSON_UNESCAPED_UNICODE), LOCK_EX);
-		$data['stale'] = false;
-		return $data;
+		return $this->fetch();
 	}
 
 	/**
-	 * 서비스 계정 JWT → 액세스 토큰 (50분 캐시)
+	 * 회원 토큰으로 시트 탭 전체 읽기
+	 * @throws \Exception
 	 */
-	protected function _accessToken(): string
+	public function fetch(): array
 	{
-		$key = Config::keyData($this->config);
+		if ($this->token === '')
+		{
+			throw new \Exception('먼저 내 구글 계정을 연결해 주세요.', 401);
+		}
+		$sheet_id = trim((string)$this->config->sheet_id);
+		$tab = $this->tab();
+		$url = 'https://sheets.googleapis.com/v4/spreadsheets/' . rawurlencode($sheet_id) . '/values/' . rawurlencode($tab) . '?majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE';
+		$res = self::_http('GET', $url, null, ['Authorization: Bearer ' . $this->token]);
+		if ($res['status'] !== 200)
+		{
+			$msg = json_decode($res['body'], true)['error']['message'] ?? ('HTTP ' . $res['status']);
+			throw new \Exception('구글 시트(탭 ' . $tab . ')를 읽지 못했습니다: ' . $msg . (in_array($res['status'], [403, 404], true) ? ' (연결한 구글 계정이 이 시트를 볼 수 있는지 확인)' : ''));
+		}
+		$values = json_decode($res['body'], true)['values'] ?? [];
+		return ['values' => $values, 'fetched' => time(), 'hash' => self::hashOf($values)];
+	}
 
-		$cache = self::cacheDir() . 'token_' . substr(sha1($key['client_email'] . ($key['private_key_id'] ?? '')), 0, 16) . '.json';
-		if (is_file($cache))
-		{
-			$t = json_decode((string)file_get_contents($cache), true);
-			if (!empty($t['token']) && ($t['expires'] ?? 0) > time() + 60)
-			{
-				return $t['token'];
-			}
-		}
+	public static function hashOf(array $values): string
+	{
+		return sha1(json_encode($values, JSON_UNESCAPED_UNICODE));
+	}
 
-		if (!function_exists('openssl_sign'))
-		{
-			throw new \Exception('서버에 PHP openssl 확장이 없어 구글 인증을 할 수 없습니다.');
-		}
-		$now = time();
-		$b64 = function ($s) { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); };
-		$header = $b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
-		$claims = $b64(json_encode([
-			'iss' => $key['client_email'],
-			'scope' => self::SCOPE,
-			'aud' => $key['token_uri'] ?? 'https://oauth2.googleapis.com/token',
-			'iat' => $now,
-			'exp' => $now + 3600,
-		]));
-		$signature = '';
-		if (!openssl_sign($header . '.' . $claims, $signature, $key['private_key'], OPENSSL_ALGO_SHA256))
-		{
-			throw new \Exception('서비스 계정 키로 서명하지 못했습니다.');
-		}
-		$jwt = $header . '.' . $claims . '.' . $b64($signature);
+	public function cacheFile(): string
+	{
+		return self::cacheDir() . 'sheet_' . substr(sha1(trim((string)$this->config->sheet_id) . '|' . $this->tab()), 0, 16) . '.json';
+	}
 
-		$res = self::_http('POST', $key['token_uri'] ?? 'https://oauth2.googleapis.com/token', http_build_query([
-			'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-			'assertion' => $jwt,
-		]), ['Content-Type: application/x-www-form-urlencoded']);
-		$json = json_decode($res['body'], true);
-		if ($res['status'] !== 200 || empty($json['access_token']))
+	public function pendingFile(): string
+	{
+		return substr($this->cacheFile(), 0, -5) . '.pending.json';
+	}
+
+	public function cache(): ?array
+	{
+		return self::_read($this->cacheFile());
+	}
+
+	public function pending(): ?array
+	{
+		return self::_read($this->pendingFile());
+	}
+
+	/**
+	 * 보관본 저장 (meta: saved, by_member, by_nick, applied …)
+	 */
+	public function saveCache(array $values, int $fetched, array $meta): array
+	{
+		$data = ['values' => $values, 'fetched' => $fetched, 'hash' => self::hashOf($values), 'meta' => $meta + ['saved' => time()]];
+		self::_write($this->cacheFile(), $data);
+		return $data;
+	}
+
+	public function savePending(array $data, int $member_srl): void
+	{
+		$data['by_member'] = $member_srl;
+		self::_write($this->pendingFile(), $data);
+	}
+
+	public function dropPending(): void
+	{
+		@unlink($this->pendingFile());
+	}
+
+	protected static function _read(string $file): ?array
+	{
+		if (!is_file($file))
 		{
-			throw new \Exception('구글 인증 실패: ' . ($json['error_description'] ?? $json['error'] ?? ('HTTP ' . $res['status'])));
+			return null;
 		}
+		$data = json_decode((string)file_get_contents($file), true);
+		if (!is_array($data) || !isset($data['values']) || !is_array($data['values']))
+		{
+			return null;
+		}
+		$data['hash'] = $data['hash'] ?? self::hashOf($data['values']);
+		$data['fetched'] = (int)($data['fetched'] ?? filemtime($file));
+		$data['meta'] = $data['meta'] ?? [];
+		return $data;
+	}
+
+	protected static function _write(string $file, array $data): void
+	{
 		if (!is_dir(self::cacheDir()))
 		{
 			@mkdir(self::cacheDir(), 0755, true);
 		}
-		@file_put_contents($cache, json_encode(['token' => $json['access_token'], 'expires' => $now + (int)($json['expires_in'] ?? 3600) - 600]), LOCK_EX);
-		return $json['access_token'];
+		if (@file_put_contents($file . '.tmp', json_encode($data, JSON_UNESCAPED_UNICODE), LOCK_EX) !== false)
+		{
+			@rename($file . '.tmp', $file);
+		}
+	}
+
+	/**
+	 * 사업자번호 → 값 줄 번호(0부터) (머리글 아래 자료 줄만)
+	 */
+	public function rowsByBizno(array $values): array
+	{
+		$head = $this->_header($values);
+		$c_bizno = $this->_fixedCol($head, ['사업자등록번호', '사업자번호']);
+		$c_plain = $this->_fixedColAfter($head, ['사업자번호'], $c_bizno);
+		$out = [];
+		foreach ($values as $i => $row)
+		{
+			if ($i < $head['data_start'])
+			{
+				continue;
+			}
+			$b = preg_replace('/[^0-9]/', '', trim((string)($row[$c_bizno] ?? '')));
+			if ($b === '' && $c_plain >= 0)
+			{
+				$b = preg_replace('/[^0-9]/', '', trim((string)($row[$c_plain] ?? '')));
+			}
+			if ($b !== '' && !isset($out[$b]))
+			{
+				$out[$b] = $i;
+			}
+		}
+		return ['rows' => $out, 'data_start' => $head['data_start']];
 	}
 
 	/**

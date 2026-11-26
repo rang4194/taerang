@@ -1,7 +1,7 @@
 <?php
 
 $lang->moonster_payroll = '급여 엑셀 변환';
-$lang->moonster_payroll_title = '급여 엑셀 변환';
+$lang->moonster_payroll_title = '급여 관리';
 $lang->moonster_payroll_subtitle = 'taxntalk 급여 엑셀 → 위하고 T · SmartA 10 업로드 파일';
 
 // 단계 안내
@@ -24,9 +24,9 @@ $lang->moonster_payroll_msg_month_required = '귀속월을 골라 주세요.';
 $lang->moonster_payroll_msg_file_required = '파일을 골라 주세요.';
 $lang->moonster_payroll_msg_too_many = '한 번에 %d개까지 올릴 수 있습니다.';
 $lang->moonster_payroll_msg_no_valid_file = '올릴 수 있는 파일이 없습니다.';
-$lang->moonster_payroll_msg_uploaded = '%s → %s 에 저장했습니다.';
+$lang->moonster_payroll_msg_uploaded = '%s 파일을 %s에 저장했어요.';
 $lang->moonster_payroll_msg_pending = '파일 %d개를 받았습니다. 아래에서 파일마다 넣을 사업장을 확인하고 [이대로 저장]를 눌러 주세요.';
-$lang->moonster_payroll_msg_assigned = '파일 %d개를 읽어 DB에 저장했습니다 (원본은 지움).';
+$lang->moonster_payroll_msg_assigned = '파일 %d개를 저장했어요. 원본 파일은 지웠어요.';
 $lang->moonster_payroll_msg_removed = '%s 자료를 지웠습니다.';
-$lang->moonster_payroll_msg_config_saved = '설정을 저장했습니다.';
+$lang->moonster_payroll_msg_config_saved = '설정을 저장했어요.';
 $lang->moonster_payroll_msg_lockout = '저장하면 지금 계정이 이 화면을 못 쓰게 됩니다. 내 그룹을 하나 이상 골라 주세요.';

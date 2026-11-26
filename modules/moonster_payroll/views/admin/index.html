@@ -10,7 +10,7 @@
 </p>
 
 <h2>구글 시트 (신고 대상 목록)</h2>
-<form action="./" method="post" class="x_form-horizontal" enctype="multipart/form-data">
+<form action="./" method="post" class="x_form-horizontal">
 	@csrf
 	<input type="hidden" name="module" value="admin" />
 	<input type="hidden" name="act" value="procMoonster_payrollAdminSaveConfig" />
@@ -28,53 +28,18 @@
 		</div>
 	</div>
 	<div class="x_control-group">
-		<label class="x_control-label" for="mp_key_file">서비스 계정 키</label>
-		<div class="x_controls">
-			@if ($key_in_db)
-			<p><b>저장됨</b> · {{ $config->key_email }}@if ($config->key_saved) · {{ date('Y-m-d H:i', $config->key_saved) }}@endif</p>
-			@endif
-			<input type="file" id="mp_key_file" name="key_file" accept=".json,application/json" />
-			<details style="margin-top:6px"><summary>파일 대신 JSON 내용 붙여 넣기</summary>
-				<textarea name="key_text" rows="4" style="width:100%;max-width:520px;font-family:monospace" autocomplete="off" spellcheck="false" placeholder='&#123;"type": "service_account", ...&#125;'></textarea>
-			</details>
-			@if ($key_in_db)
-			<label class="x_inline"><input type="checkbox" name="key_remove" value="Y" /> 저장된 키 지우기</label>
-			@endif
-			<p class="x_help-block">구글에서 받은 키 JSON 을 올리면 사이트 암호화 키로 <b>암호화해 DB(모듈 설정)</b>에 저장합니다. 저장 뒤에는 내용을 다시 보여 주지 않고, 바꾸려면 새로 올립니다. 새로 올리지 않으면 지금 키를 그대로 씁니다.</p>
-		</div>
-	</div>
-	<div class="x_control-group">
-		<label class="x_control-label" for="mp_key_path">키 파일 경로 (예전 방식)</label>
-		<div class="x_controls">
-			<input type="text" id="mp_key_path" name="key_path" value="{{ $config->key_path }}" style="width:100%;max-width:520px" placeholder="DB 에 키를 저장했으면 비워도 됩니다" />
-			<p class="x_help-block">
-				DB 에 저장된 키가 있으면 경로는 쓰지 않습니다. 사이트 폴더: <code>{{ $base_dir }}</code><br />
-				@if ($config->key_path !== '')
-					키 파일: {{ $key_readable ? '읽을 수 있음' : '읽을 수 없음 (경로·권한 확인)' }}
-					@if ($key_inside)<b style="color:#c00"> · 사이트 폴더 안에 있습니다. 밖으로 옮기세요.</b>@endif
-				@endif
-			</p>
-		</div>
-	</div>
-	<div class="x_control-group">
 		<div class="x_controls">
 			<button type="submit" class="x_btn x_btn-primary">저장</button>
-			@if ($sheet_check)
-			<a class="x_btn" href="@url(['module' => 'admin', 'act' => 'dispMoonster_payrollAdminIndex', 'refresh' => 'Y'])">다시 읽기</a>
-			@endif
 		</div>
 	</div>
-	@if ($sheet_check)
-	<p class="x_alert {{ $sheet_check['ok'] ? 'x_alert-success' : 'x_alert-error' }}">연결 확인: {{ $sheet_check['text'] }}</p>
-	@endif
-	<p class="x_help-block">시트는 읽기만 합니다 (spreadsheets.readonly). 읽은 값은 10분 동안 캐시합니다.</p>
+	<p class="x_help-block">0.17.1부터 서비스 계정 키는 쓰지 않습니다. 시트는 급여 화면 오른쪽 위 ⟳(시트 업데이트하기)를 누른 회원의 구글 계정으로 읽습니다. 회원마다 사람 아이콘에서 구글 계정을 한 번 연결하고, 그 계정에 시트 보기(마감 표시는 편집) 권한이 있어야 합니다. OAuth 클라이언트는 급여 화면 › 설정 › 권한에 넣습니다.</p>
 </form>
 
 <h2>서버 점검</h2>
 <table class="x_table">
 	<tbody>
 		<tr><th scope="row">PHP zip·dom 확장</th><td>{{ $zip_ok ? '사용 가능' : '없음 — 호스팅 설정에서 켜야 엑셀을 읽을 수 있습니다' }}</td></tr>
-		<tr><th scope="row">PHP curl·openssl 확장</th><td>{{ $curl_ok ? '사용 가능' : '없음 — 구글 시트를 읽을 수 없습니다' }}</td></tr>
+		<tr><th scope="row">PHP curl 확장</th><td>{{ $curl_ok ? '사용 가능' : '없음 — 구글 시트를 읽을 수 없습니다' }}</td></tr>
 		<tr><th scope="row">보관 폴더 웹 접근 차단</th><td>{{ $storage_path }}.htaccess {{ $protected_ok ? '있음' : '없음' }} <span class="x_help-inline">nginx 서버는 .htaccess 를 읽지 않으니 이 폴더 차단을 서버 설정에 따로 넣어야 합니다.</span></td></tr>
 		<tr><th scope="row">남아 있는 작업</th><td>{{ $job_count }}개 (회원×신고월 작업 기록, 마지막 작업 후 {{ $keep_hours }} 지나면 자동 삭제 · DB에 저장된 급여 값은 남음)</td></tr>
 	</tbody>

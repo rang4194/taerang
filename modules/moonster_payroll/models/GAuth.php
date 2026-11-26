@@ -5,7 +5,7 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
 use Rhymix\Framework\Security;
 
 /**
- * 회원 본인 구글 계정 연결 (시트에 마감 표시할 때만 씀. 시트 읽기는 서비스 계정)
+ * 회원 본인 구글 계정 연결 (0.17.1~ 시트 읽기[⟳ 시트 업데이트하기]와 관리자 마감 표시 모두 이 계정으로)
  *  - 구글 비밀번호는 받지 않음. 구글이 주는 갱신 토큰만 사이트 키로 암호화해 moonster_payroll_gauth 에 보관
  *  - 권한: 이메일 보기 + 스프레드시트 보기·수정
  */
@@ -68,7 +68,7 @@ class GAuth
 			throw new \Exception('시트 수정 허용에 체크하지 않아 연결하지 않았습니다. 다시 연결하면서 "Google 스프레드시트 보기·수정"을 허용해 주세요.');
 		}
 		self::disconnect($member_srl, false);
-		Db::exec('INSERT INTO moonster_payroll_gauth (member_srl, email, token_enc, connected, last_used) VALUES (?, ?, ?, ?, ?)', [
+		Db::rxExec('INSERT INTO moonster_payroll_gauth (member_srl, email, token_enc, connected, last_used) VALUES (?, ?, ?, ?, ?)', [
 			$member_srl, mb_substr($email, 0, 250), Security::encrypt((string)$json['refresh_token']), date('YmdHis'), '',
 		]);
 		return $email;
@@ -76,11 +76,11 @@ class GAuth
 
 	public static function get(int $member_srl): ?object
 	{
-		if (!$member_srl || !Db::tablesReady())
+		if (!$member_srl || !Db::rxReady())
 		{
 			return null;
 		}
-		return Db::one('SELECT member_srl, email, connected, last_used FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
+		return Db::rxOne('SELECT member_srl, email, connected, last_used FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
 	}
 
 	/**
@@ -88,16 +88,16 @@ class GAuth
 	 */
 	public static function all(): array
 	{
-		if (!Db::tablesReady())
+		if (!Db::rxReady())
 		{
 			return [];
 		}
-		return Db::all('SELECT g.member_srl, g.email, g.connected, g.last_used, m.nick_name, m.user_id FROM moonster_payroll_gauth AS g LEFT JOIN member AS m ON m.member_srl = g.member_srl ORDER BY g.connected DESC');
+		return Db::rxAll('SELECT g.member_srl, g.email, g.connected, g.last_used, m.nick_name, m.user_id FROM moonster_payroll_gauth AS g LEFT JOIN member AS m ON m.member_srl = g.member_srl ORDER BY g.connected DESC');
 	}
 
 	public static function disconnect(int $member_srl, bool $revoke = true): void
 	{
-		$row = Db::one('SELECT token_enc FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
+		$row = Db::rxOne('SELECT token_enc FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
 		if ($row && $revoke)
 		{
 			$token = Security::decrypt((string)$row->token_enc);
@@ -113,7 +113,7 @@ class GAuth
 				}
 			}
 		}
-		Db::exec('DELETE FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
+		Db::rxExec('DELETE FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
 	}
 
 	/**
@@ -122,7 +122,7 @@ class GAuth
 	 */
 	public static function accessToken(object $config, int $member_srl): array
 	{
-		$row = Db::one('SELECT email, token_enc FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
+		$row = Db::rxOne('SELECT email, token_enc FROM moonster_payroll_gauth WHERE member_srl = ?', [$member_srl]);
 		if (!$row)
 		{
 			throw new \Exception('먼저 내 구글 계정을 연결해 주세요.');
@@ -143,7 +143,7 @@ class GAuth
 		{
 			throw new \Exception('구글 연결이 끊겼습니다 (' . ($json['error'] ?? ('HTTP ' . $res['status'])) . '). 내 구글 계정에서 다시 연결해 주세요.');
 		}
-		Db::exec('UPDATE moonster_payroll_gauth SET last_used = ? WHERE member_srl = ?', [date('YmdHis'), $member_srl]);
+		Db::rxExec('UPDATE moonster_payroll_gauth SET last_used = ? WHERE member_srl = ?', [date('YmdHis'), $member_srl]);
 		return ['token' => (string)$json['access_token'], 'email' => (string)$row->email];
 	}
 }

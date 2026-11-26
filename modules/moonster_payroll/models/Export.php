@@ -7,7 +7,7 @@ namespace Rhymix\Modules\Moonster_Payroll\Models;
  *
  *  - 양식: 설정 › 기본에서 올린 것이 있으면 그것, 없으면 모듈에 들어 있는 빈 양식 (tpl/*.xlsx)
  *  - 합산(두 귀속월): 한 탭에 귀속월 순서로 줄을 나눔 (두 달 받은 사람은 두 줄)
- *  - 사업소득 지급일·영수일자: 파일에 날짜가 있으면 그대로, 없으면 전달 귀속분 = 지급월 5일, 그 달 귀속분 = 지급월 25일 (설정에서 바꿈)
+ *  - 사업·기타소득 지급일·영수일자: 파일에 날짜가 있으면 그대로, 없으면 전달 귀속분 = 지급월 5일, 그 달 귀속분 = 지급월 25일 (설정에서 바꿈)
  *  - 일용: 귀속월은 줄마다 그 귀속월, 지급월이 비었으면 지급월
  *  - 기타소득: 양식 준비 전이라 만들지 않음 (BLOCKED)
  */
@@ -50,16 +50,17 @@ class Export
 	}
 
 	/**
-	 * 받을 파일 이름: 사업자번호_사업자명_월_소득구분.xlsx
+	 * 받을 파일 이름: 사업자번호_사업장명_N월지급_(합산|당월|익월)_소득.xlsx
+	 *  - 귀속월이 둘 이상이면 합산, 하나면 지급월과 같을 때 당월 아니면 익월
 	 */
-	public static function fileName(string $bizno, string $company, array $attrs, string $type): string
+	public static function fileName(string $bizno, string $company, array $attrs, string $type, string $pay = ''): string
 	{
 		sort($attrs);
-		$months = array_map(function ($a) { return (int)substr($a, 4) . '월'; }, $attrs);
-		$label = count($months) > 1 ? (int)substr($attrs[0], 4) . '~' . end($months) : $months[0];
+		$pay = $pay !== '' ? $pay : (string)end($attrs);
+		$kind = count($attrs) > 1 ? '합산' : ($attrs[0] === $pay ? '당월' : '익월');
 		$company = trim(preg_replace('/[\\\\\/:*?"<>|\x00-\x1f]+/u', '', $company));
 		$company = preg_replace('/\s+/u', ' ', $company);
-		return preg_replace('/[^0-9]/', '', $bizno) . '_' . ($company !== '' ? $company : '사업장') . '_' . $label . '_' . self::LABELS[$type] . '.xlsx';
+		return preg_replace('/[^0-9]/', '', $bizno) . '_' . ($company !== '' ? $company : '사업장') . '_' . (int)substr($pay, 4) . '월지급_' . $kind . '_' . self::LABELS[$type] . '.xlsx';
 	}
 
 	/**
@@ -97,6 +98,10 @@ class Export
 				foreach ((array)($p['cells'] ?? []) as $k => $v)
 				{
 					$nk = Analyzer::normHead((string)$k);
+					if ($type === 'wage' && in_array($nk, ['사원코드', '사번', '부서', '직급', '직위'], true))
+					{
+						continue;
+					}
 					if (isset($tpl_norm[$nk]))
 					{
 						$out[$tpl_norm[$nk]] = (string)$v;
@@ -106,14 +111,27 @@ class Export
 						$extra[$k] = ($extra[$k] ?? 0) + 1;
 					}
 				}
-				if ($type === 'biz')
+				if ($type === 'wage')
 				{
+					foreach (['사원코드', '사번', '부서', '직급', '직위'] as $head)
+					{
+						if (isset($tpl_norm[$head]))
+						{
+							$out[$tpl_norm[$head]] = in_array($head, ['직급', '직위'], true)
+								? (Analyzer::EMP_TYPES[(string)($p['emp_type'] ?? Analyzer::empType((string)($p['rank'] ?? '')))] ?? '')
+								: '';
+						}
+					}
+				}
+				elseif ($type === 'biz' || $type === 'etc')
+				{
+					// 기타소득도 사업소득과 같은 지급일 규칙 (팀스 EXCEL_RULE 과 같게, 11-25)
 					$date = self::bizDate((string)$attr, $pay, $day_prev, $day_cur);
-					// 귀속년월은 저장한 귀속월로 늘 덮음 (합산 줄 구분) · 지급일은 파일에 있으면 그대로
+					// 귀속년월은 저장한 귀속월로 늘 덮음 (합산 줄 구분) · 지급일은 파일에 있으면 그대로, 합산 파일이면 늘 규칙 날짜 (0.18.0)
 					foreach (['귀속년월' => (string)$attr, '지급년월일' => $date, '영수일자' => $date] as $h => $fill)
 					{
 						$name = $tpl_norm[$h] ?? null;
-						if ($name !== null && ($h === '귀속년월' || trim($out[$name] ?? '') === ''))
+						if ($name !== null && ($h === '귀속년월' || count($sets) > 1 || trim($out[$name] ?? '') === ''))
 						{
 							$out[$name] = $fill;
 						}
@@ -122,21 +140,13 @@ class Export
 				elseif ($type === 'daily')
 				{
 					// 귀속월은 줄마다 저장한 귀속월, 지급월은 화면 지급월로 늘 덮음
-					foreach (['귀속월' => (string)$attr, '지급월' => $pay] as $h => $fill)
+					foreach (['귀속월' => (string)$attr, '지급월' => ($p['source'] ?? '') === 'teams' ? (string)$attr : $pay] as $h => $fill)
 					{
 						$name = $tpl_norm[$h] ?? null;
 						if ($name !== null)
 						{
 							$out[$name] = $fill;
 						}
-					}
-				}
-				elseif ($type === 'etc')
-				{
-					$name = $tpl_norm['귀속년월'] ?? null;
-					if ($name !== null)
-					{
-						$out[$name] = (string)$attr;
 					}
 				}
 				$rows[] = $out;
@@ -219,10 +229,34 @@ class Export
 		{
 			@unlink($tmp);
 		}
+		// 값이 들어간 줄만 서식 (테두리·줄무늬·맞춤·쉼표·열 너비) · 실패해도 파일은 그대로 받음
+		if ($built['rows'])
+		{
+			$kinds = [];
+			foreach ($layout['cols'] as $c => $name)
+			{
+				$num = false;
+				foreach ($built['rows'] as $row)
+				{
+					$v = str_replace(',', '', (string)($row[$name] ?? ''));
+					$num = $num || ($v !== '' && is_numeric($v));
+				}
+				$kinds[$c] = $num && !self::isText($name) ? 'n' : (preg_match('/주소|소득구분|현장명/u', $name) ? 'l' : 'c');
+			}
+			$last = $layout['start'] + count($built['rows']) - 1 + ($type === 'wage' ? 1 : 0);
+			try
+			{
+				Xlsx::style($dest, $layout['sheet'], $layout['start'], $last, max(array_keys($layout['cols'])), $kinds, $type === 'wage' ? $last : 0);
+			}
+			catch (\Exception $e)
+			{
+				// 서식은 보기용이라 넘어감
+			}
+		}
 		$checks = self::verify($type, $dest, $built['expect'], $built['notes']);
 		return [
 			'path' => $dest,
-			'filename' => self::fileName($bizno, $company, array_keys($sets), $type),
+			'filename' => self::fileName($bizno, $company, array_keys($sets), $type, $pay),
 			'checks' => $checks,
 			'ok' => !array_filter($checks, function ($c) { return !$c['ok']; }),
 		];
@@ -308,7 +342,7 @@ class Export
 			{
 				$bad[] = $who . ' · 귀속월 ' . ($ga !== '' ? $ga : '빈칸');
 			}
-			$need = $type === 'biz' ? ['지급년월일', '영수일자'] : ($type === 'daily' ? ['지급월', '근무일수'] : []);
+			$need = ($type === 'biz' || $type === 'etc') ? ['지급년월일', '영수일자'] : ($type === 'daily' ? ['지급월', '근무일수'] : []);
 			foreach ($need as $h)
 			{
 				if (trim((string)($g['cells'][$h] ?? '')) === '')
