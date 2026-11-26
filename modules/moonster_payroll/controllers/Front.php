@@ -11,8 +11,12 @@ use Rhymix\Modules\Moonster_Payroll\Models\Db;
 use Rhymix\Modules\Moonster_Payroll\Models\Dict;
 use Rhymix\Modules\Moonster_Payroll\Models\Export;
 use Rhymix\Modules\Moonster_Payroll\Models\GAuth;
+use Rhymix\Modules\Moonster_Payroll\Models\Store;
+use Rhymix\Modules\Moonster_Payroll\Models\Teams;
 use Rhymix\Modules\Moonster_Payroll\Models\Job;
+use Rhymix\Modules\Moonster_Payroll\Models\Prefs;
 use Rhymix\Modules\Moonster_Payroll\Models\Sheet;
+use Rhymix\Modules\Moonster_Payroll\Models\SheetSync;
 use Rhymix\Modules\Moonster_Payroll\Models\Template;
 use Rhymix\Modules\Moonster_Payroll\Models\Xlsx;
 
@@ -22,8 +26,11 @@ use Rhymix\Modules\Moonster_Payroll\Models\Xlsx;
  *  1. 사업장 현황   : 시트 "2026" 탭에서 고른 지급월의 두 귀속월 블록(전달 귀속·그 달 귀속)을 읽어 사업장 목록
  *  2. 급여 파일 업로드 : 귀속월별 업로드 현황, 여러 파일 올리기 → 사업장 정하기, 처음 본 수당 확인
  *  분류 관리        : 수집 단어 / 메모 키워드 / 수당 항목 (고친 사람·시각 기록)
- *  사업장 상세       : 소득별 합계, 수당·공제 칩, 엑셀 받기(DB 확인), 시트 마감 표시(관리자, 본인 구글 계정)
+ *  사업장 상세       : 소득별 합계, 수당·공제 칩, 엑셀 받기(DB 확인), 시트 마감 표시(관리자, 본인 구글 계정) · 기존/팀스 양식(회원별 기억)
  *  내 구글 계정·설정·내 정보
+ *
+ * 시트 (0.17.1): 화면은 보관본만. [시트 업데이트하기](⟳)를 누른 회원 본인 구글 계정으로 읽어 바뀐 사업장을 고른 뒤 반영 (SheetDiff → SheetApply).
+ * 뒤에서 10분마다 바뀜 확인만 (SheetCheck → 노란 줄, 다른 사람 업데이트 → 파란 알약).
  */
 class Front extends Base
 {
@@ -141,7 +148,7 @@ class Front extends Base
 		$this->_pageClass();
 		$is_admin = $this->_isAdmin();
 		$view = (string)Context::get('view');
-		$part = Context::get('part') === 'upload' ? 'upload' : 'list';
+		$part = in_array(Context::get('part'), ['upload', 'saved'], true) ? (string)Context::get('part') : 'list';
 		$bizno = preg_replace('/[^0-9]/', '', (string)Context::get('biz'));
 		$screen = 'list';
 		if ($bizno !== '')
@@ -152,23 +159,28 @@ class Front extends Base
 		{
 			$screen = $view;
 		}
-		elseif ($part === 'upload')
+		elseif ($part === 'upload' || $part === 'saved')
 		{
-			$screen = 'upload';
+			$screen = $part;
 		}
 
+		// 0.18.0: 급여 자료 DB 파일이 없으면 처음 설정 화면 (설정·내 계정 화면은 그대로)
+		if (!Store::ready() && in_array($screen, ['list', 'upload', 'detail', 'dict', 'saved'], true))
+		{
+			$screen = 'setup';
+		}
 		$data = [];
 		$member_srl = (int)$logged_info->member_srl;
-		$gauth = Db::tablesReady() ? GAuth::get($member_srl) : null;
+		$gauth = Db::rxReady() ? GAuth::get($member_srl) : null;
 		$config = Config::get();
 
 		if ($screen === 'list' || $screen === 'upload' || $screen === 'detail')
 		{
-			$board = Board::list($this->pay, Context::get('refresh') === 'Y', true);
+			$board = Board::list($this->pay);
 			$data['sheet'] = [
-				'error' => $board['error'], 'fetched' => $board['fetched'] ? date('m-d H:i', $board['fetched']) : '', 'stale' => $board['stale'],
+				'error' => $board['error'], 'fetched' => $board['fetched'] ? date('m-d H:i', $board['fetched']) : '',
 				'hash' => $board['hash'], 'hidden' => $board['hidden'], 'tab' => $board['tab'], 'mmemo_found' => $board['mmemo_found'],
-			];
+			] + self::_sheetMeta($board['meta'], $board['fetched']);
 			$data['attrs'] = $board['attrs'];
 		}
 		if ($screen === 'list' || $screen === 'upload')
@@ -181,6 +193,7 @@ class Front extends Base
 			$data['pending'] = $this->_pendingList($job, $board);
 			$data['unknown'] = $_SESSION['moonster_payroll_unknown'] ?? [];
 			$data['unknown_attr'] = $_SESSION['moonster_payroll_unknown_attr'] ?? '';
+			$data['teams'] = $this->_teamsTargets($board, $this->pay);
 		}
 		if ($screen === 'detail')
 		{
@@ -193,7 +206,11 @@ class Front extends Base
 		if ($screen === 'dict')
 		{
 			$tab = in_array((string)Context::get('tab'), Dict::KINDS, true) ? (string)Context::get('tab') : 'word';
-			$data['dict'] = ['tab' => $tab, 'rows' => Dict::get($tab), 'unknown' => $this->_dictUnknown($tab)];
+			$data['dict'] = ['tab' => $tab, 'rows' => Dict::get($tab), 'exceptions' => $tab === 'allow' ? Dict::allowExceptions() : [], 'unknown' => $this->_dictUnknown($tab)];
+			if ($tab === 'allow')
+			{
+				$data['dict']['exception_companies'] = array_column(Board::list($this->pay)['rows'], 'company', 'bizno');
+			}
 			$data['dict']['log'] = array_map(function ($l) {
 				return ['nick' => (string)$l->nick, 'regdate' => (string)$l->regdate, 'changes' => json_decode((string)$l->detail, true)['changes'] ?? []];
 			}, Db::logs('dict_' . $tab, '', 10));
@@ -212,14 +229,29 @@ class Front extends Base
 		{
 			$data['settings'] = $this->_settings($config);
 		}
+		if ($screen === 'saved')
+		{
+			$data['saved'] = ['from' => $this->pay, 'to' => $this->pay, 'rows' => $this->_savedRows($this->pay, $this->pay), 'types' => Export::LABELS, 'blocked' => Export::BLOCKED];
+		}
+		if ($screen === 'setup')
+		{
+			$data['store'] = Store::info();
+		}
 		if ($screen === 'account')
 		{
 			$data['account'] = $this->_account($logged_info);
 		}
 
+		$data['me'] = ['srl' => $member_srl, 'gauth' => $gauth ? (string)$gauth->email : '', 'gauth_on' => $gauth !== null, 'oauth_ready' => GAuth::ready($config), 'sheet_ready' => Config::isReady($config)];
+		$data['prefs'] = Prefs::get($member_srl);
+		if ($screen === 'upload' && in_array(Context::get('upload_mode'), ['teams', 'excel'], true))
+		{
+			$data['prefs']['upload_mode'] = (string)Context::get('upload_mode');
+		}
 		$data['colors'] = Dict::COLORS;
 		$data['statuses'] = Dict::STATUSES;
 		$data['allow_types'] = Dict::ALLOW_TYPES;
+		$data['version'] = self::_version();
 
 		Context::set('mp_screen', $screen);
 		Context::set('mp_data', $data);
@@ -232,7 +264,8 @@ class Front extends Base
 		$reason = self::managerReason((int)$this->module_info->module_srl);
 		Context::set('mp_role', $is_admin ? '관리자' : (strncmp($reason, 'group:', 6) === 0 ? substr($reason, 6) : '사용자'));
 		Context::set('mp_logout', getUrl('', 'mid', $this->module_info->mid, 'act', 'dispMemberLogout'));
-		Context::set('mp_tables_ready', Db::tablesReady());
+		Context::set('mp_tables_ready', Db::rxReady());
+		Context::set('mp_store_error', Store::ready() ? '' : Store::error());
 		Context::set('flash', $_SESSION['moonster_payroll_flash'] ?? null);
 		unset($_SESSION['moonster_payroll_flash']);
 
@@ -264,9 +297,27 @@ class Front extends Base
 				'value' => $pf['guess'] !== '' ? Analyzer::formatBizno($pf['guess']) . ' ' . ($t['company'] ?? $pf['company'] ?? '') : '',
 				'in_sheet' => $t !== null,
 				'replace' => $pf['guess'] !== '' && Db::getFile($pf['guess'], (string)($pf['attr'] ?? '')) !== null,
+				'exist' => $pf['guess'] !== '' ? Db::fileInfo($pf['guess'], (string)($pf['attr'] ?? '')) : null,
+				'plan' => array_values((array)($pf['plan'] ?? [])),
+				'sugg' => self::_suggShown($pf),
+				'sugg_none' => empty($pf['sugg']) && $pf['guess'] === '',
 			];
 		}
 		return $list;
+	}
+
+	/**
+	 * 주민번호 추천 중 보여 줄 것: 파일 이름으로 찾은 곳이 1순위와 같으면 안 보임, 다르면 찾은 곳을 빼고 보임
+	 */
+	protected static function _suggShown(array $pf): array
+	{
+		$list = array_values((array)($pf['sugg'] ?? []));
+		$guess = (string)($pf['guess'] ?? '');
+		if ($guess !== '' && $list && $list[0]['bizno'] === $guess)
+		{
+			return [];
+		}
+		return array_values(array_filter($list, function ($x) use ($guess) { return $x['bizno'] !== $guess; }));
 	}
 
 	/**
@@ -277,7 +328,7 @@ class Front extends Base
 		$out = [];
 		if ($tab === 'word')
 		{
-			$board = Board::list($this->pay, false, true);
+			$board = Board::list($this->pay);
 			foreach ($board['rows'] as $r)
 			{
 				foreach ($r['cells'] as $c)
@@ -315,17 +366,20 @@ class Front extends Base
 	protected function _settings(object $config): array
 	{
 		$tab = (string)Context::get('tab');
-		if (!in_array($tab, ['page', 'sheet', 'access'], true))
+		if (!in_array($tab, ['page', 'store', 'sheet', 'teams', 'access', 'saves'], true))
 		{
 			$tab = 'page';
 		}
+		// 연결 확인: 내 구글 계정으로 이 지급월 탭을 읽어 봄 (보관본에는 안 넣음)
 		$check = null;
-		if ($tab === 'sheet' && Config::isReady($config))
+		if ($tab === 'sheet' && Config::isReady($config) && Context::get('check') === 'Y')
 		{
 			try
 			{
-				$r = (new Sheet($config))->payTargets($this->pay, Context::get('refresh') === 'Y');
-				$check = ['ok' => true, 'text' => (int)substr($this->pay, 4) . '월 지급 사업장 ' . count($r['rows']) . '곳 (수집 칸 빈 ' . $r['hidden'] . '곳 숨김) · 탭 ' . $r['tab'] . ' · 읽은 시각 ' . date('m-d H:i', $r['fetched'])];
+				$tok = GAuth::accessToken($config, (int)Context::get('logged_info')->member_srl);
+				$sheet = (new Sheet($config))->forPay($this->pay)->withToken($tok['token']);
+				$r = $sheet->useData($sheet->fetch())->payTargets($this->pay);
+				$check = ['ok' => true, 'text' => '읽기 성공 · ' . $tok['email'] . ' · 탭 ' . $r['tab'] . ' · ' . (int)substr($this->pay, 4) . '월 지급 사업장 ' . count($r['rows']) . '곳 (수집 칸 빈 ' . $r['hidden'] . '곳 숨김) · 화면 반영은 ⟳ 시트 업데이트하기로'];
 			}
 			catch (\Exception $e)
 			{
@@ -351,15 +405,27 @@ class Front extends Base
 			$tpls[] = ['type' => $type, 'label' => Export::LABELS[$type], 'name' => Export::LABELS[$type] . ' 양식.xlsx', 'uploaded' => $t['file'] ? ['filename' => $t['file']['filename'], 'at' => date('Y-m-d H:i', (int)$t['file']['uploaded'])] : null,
 				'download' => $this->_url(['act' => 'dispMoonsterPayrollTemplate', 'type' => $type])];
 		}
+		// 저장 기록 (기본 10건 · 50·100·500·1000건까지)
+		$saves = null;
+		$n = 10;
+		if ($tab === 'saves')
+		{
+			$n = (int)Context::get('n');
+			if (!in_array($n, [10, 50, 100, 500, 1000], true))
+			{
+				$n = 10;
+			}
+			$saves = Db::saveLogs($n);
+		}
 		return [
 			'tab' => $tab,
+			'store' => $tab === 'store' ? Store::info() : null,
+			'teams' => $tab === 'teams' ? Teams::settings() : null,
+			'saves' => $saves,
+			'saves_n' => $n,
 			'page_title' => (string)Context::get('mp_title'),
 			'sheet_id' => $config->sheet_id,
 			'sheet_tab' => $config->sheet_tab,
-			'key_in_db' => $config->key_enc !== '',
-			'key_email' => $config->key_email,
-			'key_saved' => $config->key_saved ? date('m-d H:i', $config->key_saved) : '',
-			'key_path_used' => $config->key_enc === '' && $config->key_path !== '',
 			'check' => $check,
 			'groups' => $groups,
 			'use_signup' => $config->use_signup,
@@ -400,7 +466,7 @@ class Front extends Base
 	protected function _pageClass(): void
 	{
 		$title = trim(Context::replaceUserLang((string)($this->module_info->browser_title ?? '')));
-		if ($title === '')
+		if ($title === '' || $title === '급여 엑셀 변환')
 		{
 			$title = lang('moonster_payroll.moonster_payroll_title');
 		}
@@ -508,7 +574,7 @@ class Front extends Base
 	protected function _targetMap(): array
 	{
 		$map = [];
-		foreach (Board::list($this->pay, false, true)['rows'] as $row)
+		foreach (Board::list($this->pay)['rows'] as $row)
 		{
 			$map[$row['bizno']] = $row;
 		}
@@ -542,9 +608,136 @@ class Front extends Base
 	}
 
 	/**
+	 * 한꺼번에 올린 파일 미리 보기: 탭마다 읽을 소득 + 주민번호로 사업장 추천
+	 *  추천 = 이 파일 직원 주민번호가 지난달(없으면 두 달 전) 저장 자료의 어느 사업장에 있었는지, 많이 겹치는 순 최대 3곳
+	 */
+	protected function _inspect(string $path, string $attr, array $targets): array
+	{
+		$out = ['plan' => [], 'sugg' => []];
+		try
+		{
+			$sheets = Xlsx::read($path);
+			$out['plan'] = Analyzer::sheetPlan($sheets);
+			$a = Analyzer::analyze($path, [$attr], '');
+		}
+		catch (\Exception $e)
+		{
+			return $out;
+		}
+		$rrns = [];
+		foreach ($a['tabs'] as $tab)
+		{
+			foreach ($tab['people'] as $p)
+			{
+				$r = preg_replace('/[^0-9]/', '', (string)($p['rrn_full'] ?? ''));
+				if (strlen($r) === 13)
+				{
+					$rrns[$r] = true;
+				}
+			}
+		}
+		if (!$rrns || strlen($attr) !== 6)
+		{
+			return $out;
+		}
+		$base = mktime(0, 0, 0, (int)substr($attr, 4, 2), 1, (int)substr($attr, 0, 4));
+		foreach ([1, 2] as $back)
+		{
+			$index = Db::rrnIndex(date('Ym', strtotime("-{$back} month", $base)));
+			if (!$index)
+			{
+				continue;
+			}
+			$hit = [];
+			$names = [];
+			foreach (array_keys($rrns) as $r)
+			{
+				foreach ($index[$r] ?? [] as $bizno => $company)
+				{
+					$hit[$bizno] = ($hit[$bizno] ?? 0) + 1;
+					$names[$bizno] = $company;
+				}
+			}
+			arsort($hit);
+			foreach (array_slice($hit, 0, 3, true) as $bizno => $n)
+			{
+				$bizno = (string)$bizno;
+				$t = $targets[$bizno] ?? null;
+				$out['sugg'][] = [
+					'bizno' => $bizno,
+					'value' => Analyzer::formatBizno($bizno) . ' ' . ($t && $t['company'] !== '' ? $t['company'] : $names[$bizno]),
+					'company' => $t && $t['company'] !== '' ? $t['company'] : $names[$bizno],
+					'hit' => $n,
+					'total' => count($rrns),
+					'back' => $back,
+				];
+			}
+			break;
+		}
+		return $out;
+	}
+
+	/**
+	 * 사업장 정하기 줄에서 고른 탭별 소득 → Analyzer 선택값 (안 보냈으면 null = 자동)
+	 * @return array [선택값|null, 같은 소득 탭이 둘 이상인데 합치기를 안 골랐으면 그 소득 이름]
+	 */
+	protected static function _tabChoice(array $pf, $posted, bool $merge): array
+	{
+		if (!is_array($posted) || empty($pf['plan']))
+		{
+			return [null, ''];
+		}
+		$choice = [];
+		$seen = [];
+		$dup = '';
+		foreach ($pf['plan'] as $i => $row)
+		{
+			$t = (string)($posted[$i] ?? $row['type']);
+			$t = isset(Analyzer::TABS[$t]) ? $t : '';
+			$choice[(string)$row['sheet']] = $t;
+			if ($t !== '')
+			{
+				if (isset($seen[$t]) && !$merge)
+				{
+					$dup = Analyzer::TABS[$t]['label'];
+				}
+				$seen[$t] = true;
+			}
+		}
+		return [$choice, $dup];
+	}
+
+	/**
+	 * 덮어쓰기 확인 (JSON): items = [{bizno, attr}] → 이미 저장된 것만 [{bizno, attr, at, nick, company, counts}]
+	 */
+	public function procMoonsterPayrollExisting()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		$items = json_decode((string)Context::get('items'), true);
+		$found = [];
+		foreach (is_array($items) ? array_slice($items, 0, Job::MAX_FILES) : [] as $it)
+		{
+			$bizno = substr(preg_replace('/[^0-9]/', '', (string)($it['bizno'] ?? '')), 0, 10);
+			$attr = self::_ym((string)($it['attr'] ?? '')) ?? '';
+			if (strlen($bizno) !== 10 || $attr === '')
+			{
+				continue;
+			}
+			if ($info = Db::fileInfo($bizno, $attr))
+			{
+				$found[] = ['bizno' => $bizno, 'attr' => $attr] + $info;
+			}
+		}
+		$this->add('found', $found);
+	}
+
+	/**
 	 * 파일 하나 DB 에 넣기 (업체명: 시트 값 → 입력값 → 번호)
 	 */
-	protected function _put(Job $job, string $tmp, string $name, string $bizno, string $company, array $targets, string $attr): array
+	protected function _put(Job $job, string $tmp, string $name, string $bizno, string $company, array $targets, string $attr, ?array $choice = null): array
 	{
 		$target = $targets[$bizno] ?? null;
 		if ($target && $target['company'] !== '' && empty($target['extra']))
@@ -552,7 +745,20 @@ class Front extends Base
 			$company = $target['company'];
 		}
 		$company = $company !== '' ? $company : Analyzer::formatBizno($bizno);
-		return $job->storePut($tmp, $name, $bizno, $company, $attr);
+		$file = Db::getFile($bizno, $attr);
+		$had = $file !== null;
+		$expected = (int)($file->file_srl ?? 0);
+		if (($file->source ?? '') === 'teams')
+		{
+			$replacements = json_decode((string)Context::get('replace_teams'), true);
+			if ((int)($replacements[$bizno . $attr] ?? 0) !== $expected)
+			{
+				throw new \RuntimeException('팀스 자료가 있어요. 엑셀로 바꿀지 먼저 골라 주세요.');
+			}
+		}
+		$analysis = $job->storePut($tmp, $name, $bizno, $company, $attr, $choice, $expected);
+		Db::batchLog('excel', ['bizno' => $bizno, 'company' => $company, 'attr' => $attr, 'how' => $had ? 'replace' : 'new', 'filename' => $name]);
+		return $analysis;
 	}
 
 	/**
@@ -647,7 +853,8 @@ class Front extends Base
 				continue;
 			}
 			$g = self::_guess($name, $targets);
-			$job->state['pending'][$n] = ['name' => $name, 'guess' => $g['bizno'], 'how' => $g['how'], 'company' => $g['company'], 'attr' => $attr];
+			$look = $this->_inspect($job->pendingPath($n), $attr, $targets);
+			$job->state['pending'][$n] = ['name' => $name, 'guess' => $g['bizno'], 'how' => $g['how'], 'company' => $g['company'], 'attr' => $attr, 'plan' => $look['plan'], 'sugg' => $look['sugg']];
 		}
 		$job->save();
 		if (!$job->state['pending'])
@@ -677,16 +884,35 @@ class Front extends Base
 		}
 		$assign = self::_arr(Context::get('assign'));
 		$attr_in = self::_arr(Context::get('attr'));
+		$tabs_in = self::_arr(Context::get('tabs'));
+		$merge_in = self::_arr(Context::get('merge'));
 		$targets = $this->_targetMap();
 		$ok = 0;
 		$notes = [];
 		$used = [];
 		$analyses = [];
 		$last_attr = '';
+		// one = 그 파일 하나만 저장 (나머지는 그대로 대기)
+		$one = Context::get('one');
+		$one = ($one !== null && $one !== '' && ctype_digit((string)$one)) ? (int)$one : null;
+		if ($one !== null && !isset($job->state['pending'][$one]))
+		{
+			$this->_flash('warn', '저장할 파일을 찾지 못했어요. 이미 저장했거나 24시간이 지나 지워졌을 수 있어요.', []);
+			return $this->_go(['part' => 'upload']);
+		}
 		foreach ($job->state['pending'] as $n => $pf)
 		{
+			if ($one !== null && (int)$n !== $one)
+			{
+				continue;
+			}
 			$path = $job->pendingPath((int)$n);
 			$digits = preg_replace('/[^0-9]/', '', (string)($assign[$n] ?? ''));
+			if ($digits === '' && $one !== null)
+			{
+				$this->_flash('warn', $pf['name'] . ' : 넣을 사업장을 먼저 골라 주세요', []);
+				return $this->_go(['part' => 'upload']);
+			}
 			if ($digits === '')
 			{
 				$notes[] = $pf['name'] . ' : 사업장을 고르지 않아 건너뜀';
@@ -707,6 +933,25 @@ class Front extends Base
 				@unlink($path);
 				continue;
 			}
+			$skipTeams = json_decode((string)Context::get('skip_teams'), true);
+			if (is_array($skipTeams) && in_array($bizno . $pf_attr, $skipTeams, true))
+			{
+				$notes[] = $pf['name'] . ' · 팀스 자료를 두고 건너뛰었어요.';
+				@unlink($path);
+				continue;
+			}
+			[$choice, $dup] = self::_tabChoice($pf, $tabs_in[$n] ?? null, ($merge_in[$n] ?? '') === 'Y');
+			if ($dup !== '')
+			{
+				if ($one !== null)
+				{
+					$this->_flash('warn', $pf['name'] . ' : 두 탭이 모두 ' . $dup . '으로 골라져 있어요. [앞 탭만 읽기]나 [둘 다 합치기]를 골라 주세요', []);
+					return $this->_go(['part' => 'upload'], 'mp-pending');
+				}
+				$notes[] = $pf['name'] . ' : 두 탭이 모두 ' . $dup . '이라 저장하지 않음 (다시 올려서 골라 주세요)';
+				@unlink($path);
+				continue;
+			}
 			if (isset($used[$bizno . $pf_attr]))
 			{
 				$notes[] = $pf['name'] . ' : ' . $used[$bizno . $pf_attr] . ' 과 같은 사업장·귀속월이라 나중 파일로 바꿈';
@@ -718,7 +963,7 @@ class Front extends Base
 			try
 			{
 				$typed = trim(preg_replace('/^[0-9\-\s]+/', '', (string)$assign[$n]));
-				$analyses[] = $this->_put($job, $path, $pf['name'], $bizno, $typed !== '' ? $typed : (string)$pf['company'], $targets, $pf_attr);
+				$analyses[] = $this->_put($job, $path, $pf['name'], $bizno, $typed !== '' ? $typed : (string)$pf['company'], $targets, $pf_attr, $choice);
 				$used[$bizno . $pf_attr] = $pf['name'];
 				$last_attr = $pf_attr;
 				$ok++;
@@ -728,7 +973,15 @@ class Front extends Base
 				$notes[] = $pf['name'] . ' : ' . $e->getMessage();
 			}
 		}
-		$job->clearPending();
+		if ($one !== null)
+		{
+			@unlink($job->pendingPath($one));
+			unset($job->state['pending'][$one]);
+		}
+		else
+		{
+			$job->clearPending();
+		}
 		$job->save();
 		$this->_rememberUnknown($analyses, $last_attr);
 		$this->_flash($notes ? 'warn' : 'ok', sprintf(lang('moonster_payroll.moonster_payroll_msg_assigned'), $ok), $notes);
@@ -808,7 +1061,7 @@ class Front extends Base
 		try
 		{
 			$changes = Dict::replace($tab, $rows);
-			$this->_flash('ok', $changes ? '저장했습니다 · ' . count($changes) . '곳 바뀜' : '바뀐 곳이 없습니다.', $changes);
+			$this->_flash('ok', $changes ? '저장했어요 · ' . count($changes) . '곳 바뀜' : '바뀐 곳이 없어요.', $changes);
 		}
 		catch (\Exception $e)
 		{
@@ -832,6 +1085,20 @@ class Front extends Base
 		if (!is_array($items))
 		{
 			$items = [['name' => (string)Context::get('name'), 'value' => (string)Context::get('value')]];
+		}
+		if ($kind === 'allow' && Context::get('scope') === 'exception')
+		{
+			$name = mb_substr(trim((string)Context::get('name')), 0, 200);
+			$bizno = (string)Context::get('bizno');
+			$value = (string)Context::get('value');
+			$all = Context::get('delete_all') === 'Y';
+			if ($name === '' || (!$all && !preg_match('/^[0-9]{10}$/D', $bizno))
+				|| ($value !== '' && !in_array($value, Dict::ALLOW_TYPES, true)))
+			{
+				return new BaseObject(-1, '수당과 사업장을 확인해 주세요.');
+			}
+			Dict::changeAllowException($name, $bizno, $value, $all);
+			return;
 		}
 		$allowed = $kind === 'allow' ? Dict::ALLOW_TYPES : Dict::STATUSES;
 		$list = Dict::get($kind);
@@ -905,8 +1172,13 @@ class Front extends Base
 		{
 			return new BaseObject(-1, Export::LABELS[$type] . ' 엑셀 만들기는 막혀 있습니다 (양식 준비 전).');
 		}
-		$allowed = Sheet::attrsForPay($this->pay);
-		$attrs = array_values(array_intersect(array_map('trim', explode(',', (string)Context::get('attrs'))), $allowed));
+		$row = Board::findRow(Board::list($this->pay), $bizno);
+		$allowed = Board::exportAttrs($row, $this->pay);
+		$attrs = array_values(array_unique(array_map('trim', explode(',', (string)Context::get('attrs')))));
+		if (array_diff($attrs, $allowed))
+		{
+			return new BaseObject(-1, '이 지급월의 시트 수집 칸에 해당하는 자료만 받을 수 있어요.');
+		}
 		if (!$attrs)
 		{
 			return new BaseObject(-1, '귀속월을 다시 골라 주세요.');
@@ -931,7 +1203,6 @@ class Front extends Base
 		{
 			return new BaseObject(-1, '저장된 ' . Export::LABELS[$type] . ' 자료가 없습니다.');
 		}
-		$row = Board::findRow(Board::list($this->pay, false, true), $bizno);
 		if ($row && empty($row['extra']))
 		{
 			$company = $row['company'];
@@ -1056,7 +1327,8 @@ class Front extends Base
 
 	/**
 	 * 시트 마감 표시 / 되돌리기 (관리자, 본인 구글 계정, JSON)
-	 *  - 쓰기 전에 서비스 계정으로 그 칸을 다시 읽어 화면에서 본 글자와 같은지 확인 (다른 사람이 먼저 고쳤으면 멈춤)
+	 *  - 쓰기 전에 그 칸을 다시 읽어 화면(보관본)에서 본 글자와 같은지 확인 (다른 사람이 먼저 고쳤으면 멈춤)
+	 *  - 쓴 뒤 보관본의 그 칸만 바로 고침 (시트 전체를 다시 읽지 않음)
 	 *  - 반기 사업장이면 반기마감, 익월 사업장이면 익월마감, 둘 다면 익월반기마감
 	 */
 	public function procMoonsterPayrollSheetClose()
@@ -1073,7 +1345,7 @@ class Front extends Base
 		$bizno = preg_replace('/[^0-9]/', '', (string)Context::get('bizno'));
 		$undo = Context::get('undo') === 'Y';
 		$want = array_map('trim', explode(',', (string)Context::get('attrs')));
-		$board = Board::list($this->pay, true, false);
+		$board = Board::list($this->pay);
 		$row = Board::findRow($board, $bizno);
 		if (!$row || !empty($row['extra']))
 		{
@@ -1083,7 +1355,7 @@ class Front extends Base
 		try
 		{
 			$tok = GAuth::accessToken($config, $member_srl);
-			$sheet = new Sheet($config);
+			$sheet = (new Sheet($config))->forPay($this->pay);
 			$done = [];
 			if ($undo)
 			{
@@ -1095,12 +1367,13 @@ class Front extends Base
 						continue;
 					}
 					$a1 = $c['col'] . $row['sheet_row'];
-					$now = $sheet->readCell($board['tab'], $a1);
+					$now = Sheet::readCell($config->sheet_id, $board['tab'], $a1, $tok['token']);
 					if ($now !== $state[$c['attr']]['value'])
 					{
 						throw new \Exception((int)substr($c['attr'], 4) . '월 귀속 칸이 그사이 "' . $now . '"(으)로 바뀌어 되돌리지 않았습니다.');
 					}
 					Sheet::writeCell($config->sheet_id, $board['tab'], $a1, $state[$c['attr']]['old'], $tok['token']);
+					$sheet->patchCell((int)$row['sheet_row'], $c['col'], $state[$c['attr']]['old']);
 					$done[] = ['attr' => $c['attr'], 'cell' => $a1, 'value' => $state[$c['attr']]['old'], 'old' => $now];
 				}
 			}
@@ -1114,12 +1387,13 @@ class Front extends Base
 						continue;
 					}
 					$a1 = $c['col'] . $row['sheet_row'];
-					$now = $sheet->readCell($board['tab'], $a1);
+					$now = Sheet::readCell($config->sheet_id, $board['tab'], $a1, $tok['token']);
 					if ($now !== $c['word'])
 					{
 						throw new \Exception((int)substr($c['attr'], 4) . '월 귀속 칸이 화면과 달라요 (시트: "' . $now . '"). 화면을 새로 고친 뒤 다시 눌러 주세요.');
 					}
 					Sheet::writeCell($config->sheet_id, $board['tab'], $a1, $value, $tok['token']);
+					$sheet->patchCell((int)$row['sheet_row'], $c['col'], $value);
 					$done[] = ['attr' => $c['attr'], 'cell' => $a1, 'value' => $value, 'old' => $now];
 				}
 			}
@@ -1128,13 +1402,13 @@ class Front extends Base
 		{
 			return new BaseObject(-1, $e->getMessage());
 		}
-		Sheet::clearCache();
 		if (!$done)
 		{
 			return new BaseObject(-1, '바꿀 칸이 없습니다.');
 		}
 		Db::log($undo ? 'sheet_undo' : 'sheet_close', $bizno, ['pay' => $this->pay, 'tab' => $board['tab'], 'google' => $tok['email'], 'cells' => $done]);
 		$this->add('cells', $done);
+		$this->add('at', date('H:i'));
 	}
 
 	/**
@@ -1142,7 +1416,8 @@ class Front extends Base
 	 */
 	protected function _redirectUri(): string
 	{
-		return getFullUrl('', 'mid', $this->module_info->mid, 'act', 'dispMoonsterPayrollGoogleBack');
+		// getFullUrl 은 &amp; 로 돌려줘서 구글에 등록한 주소와 달라짐 → 인코딩 안 한 주소
+		return getNotEncodedFullUrl('', 'mid', $this->module_info->mid, 'act', 'dispMoonsterPayrollGoogleBack');
 	}
 
 	public function dispMoonsterPayrollGoogleStart()
@@ -1158,7 +1433,7 @@ class Front extends Base
 			return $this->_go(['view' => 'google']);
 		}
 		$state = bin2hex(random_bytes(16));
-		$_SESSION['moonster_payroll_oauth'] = ['state' => $state, 'pay' => $this->pay, 'time' => time()];
+		$_SESSION['moonster_payroll_oauth'] = ['state' => $state, 'pay' => $this->pay, 'time' => time(), 'back' => $this->_back()];
 		$this->setRedirectUrl(GAuth::authUrl($config, $this->_redirectUri(), $state));
 	}
 
@@ -1182,19 +1457,36 @@ class Front extends Base
 		if ((string)Context::get('error') !== '')
 		{
 			$this->_flash('warn', '구글 연결을 취소했습니다.');
-			return $this->_go(['view' => 'google']);
+			return $this->_go($s['back'] ?? ['view' => 'google']);
 		}
 		try
 		{
 			$email = GAuth::connect(Config::get(), (int)Context::get('logged_info')->member_srl, (string)Context::get('code'), $this->_redirectUri());
 			Db::log('google_connect', '', ['email' => $email]);
-			$this->_flash('ok', '구글 계정을 연결했습니다' . ($email !== '' ? ': ' . $email : '') . '.');
+			$this->_flash('ok', '구글 계정을 연결했습니다' . ($email !== '' ? ': ' . $email : '') . '. 이제 오른쪽 위 ⟳ 로 시트를 업데이트할 수 있어요.');
 		}
 		catch (\Exception $e)
 		{
 			$this->_flash('danger', $e->getMessage());
 		}
-		return $this->_go(['view' => 'google']);
+		return $this->_go($s['back'] ?? ['view' => 'google']);
+	}
+
+	/**
+	 * 구글 연결·끊기 뒤 돌아갈 화면 (back_part / back_biz / back_view)
+	 */
+	protected function _back(): array
+	{
+		$back = [];
+		foreach (['part', 'biz', 'view'] as $k)
+		{
+			$v = preg_replace('/[^0-9a-z_]/', '', (string)Context::get('back_' . $k));
+			if ($v !== '')
+			{
+				$back[$k] = $v;
+			}
+		}
+		return $back ?: ['view' => 'google'];
 	}
 
 	/**
@@ -1215,12 +1507,532 @@ class Front extends Base
 		GAuth::disconnect($target);
 		Db::log('google_disconnect', '', ['member_srl' => $target]);
 		$this->_flash('ok', '구글 계정 연결을 끊었습니다.');
-		return $this->_go(['view' => 'google']);
+		return $this->_go($target === $me ? $this->_back() : ['view' => 'google']);
 	}
 
 	/**
 	 * 설정 저장 (관리자): 기본(제목·양식·지급일) / 구글 시트 / 권한(그룹·OAuth)
 	 */
+	/**
+	 * 급여 자료 DB 파일: 새로 만들기 / 연결 / 끊기 / 백업 / 예전 자료 옮기기 (관리자만)
+	 */
+	public function procMoonsterPayrollStore()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!$this->_isAdmin())
+		{
+			return new BaseObject(-1, '관리자만 DB 파일을 바꿀 수 있습니다.');
+		}
+		$op = (string)Context::get('op');
+		$path = trim((string)Context::get('db_path'));
+		$this->_go(['view' => 'config', 'tab' => 'store']);
+		if ($op === 'create' || $op === 'connect')
+		{
+			$err = $op === 'create' ? Store::create($path) : Store::connect($path);
+			if ($err !== '')
+			{
+				$this->_flash('danger', $err);
+				if (Context::get('from') === 'setup')
+				{
+					$this->_go([]);
+				}
+				return;
+			}
+			Sheet::clearCache();
+			Db::log('store_' . $op, '', ['path' => $path]);
+			$this->_flash('ok', $op === 'create' ? '빈 DB 파일을 만들고 연결했어요: ' . $path . ' · 설정 › 구글 시트를 확인하고 ⟳ 로 시트를 불러와 주세요' : 'DB 파일을 연결했어요: ' . $path);
+			return;
+		}
+		if ($op === 'disconnect')
+		{
+			Store::disconnect();
+			Sheet::clearCache();
+			$this->_flash('ok', 'DB 파일 연결을 끊었어요. 파일은 지우지 않았어요');
+			return;
+		}
+		try
+		{
+			if ($op === 'backup')
+			{
+				$b = Store::backup();
+				$this->_flash('ok', '백업을 만들었어요: ' . $b['path']);
+			}
+			elseif ($op === 'import')
+			{
+				$r = Store::importOld();
+				Db::log('store_import', '', $r);
+				$this->_flash('ok', '예전 자료를 옮겼어요: 사업장×귀속월 ' . $r['files'] . '개 · ' . $r['people'] . '명 · 분류 ' . $r['dict'] . '줄 · 기록 ' . $r['logs'] . '줄' . ($r['skipped'] ? ' · 이미 있어서 건너뜀 ' . $r['skipped'] . '개' : ''));
+			}
+		}
+		catch (\Exception $e)
+		{
+			$this->_flash('danger', $e->getMessage());
+		}
+	}
+
+
+	/* ── 0.18.0 팀스 가져오기 (T-7) ── */
+
+	/**
+	 * 이 지급월에 가져올 곳: 시트 수집 칸에 글자가 있는 사업장 × 귀속월 (규칙이 '가져오지 않음'인 상태는 뺌)
+	 */
+	protected function _teamsTargets(array $board, string $pay): array
+	{
+		$ready = Store::ready();
+		$out = ['pay' => $pay, 'attrs' => $board['attrs'], 'ready' => $ready && Teams::token() !== '',
+			'error' => $board['error'], 'targets' => [], 'skipped' => 0, 'combined' => 0,
+			'last' => $ready ? (json_decode(Store::getSetting('teams_last_' . $pay), true) ?: null) : null];
+		foreach ($board['rows'] as $row)
+		{
+			$attrs = Board::liveAttrs($row);
+			$out['combined'] += count($attrs) > 1 ? 1 : 0;
+			foreach ($row['cells'] as $c)
+			{
+				if (!in_array($c['attr'], $board['attrs'], true))
+				{
+					continue;
+				}
+				if (!Board::isLiveCell($c))
+				{
+					$out['skipped'] += $c['status'] === '대상 아님' && $c['word'] !== '' ? 1 : 0;
+					continue;
+				}
+				$out['targets'][] = ['bizno' => $row['bizno'], 'company' => $row['company'], 'state' => $row['state'],
+					'attr' => $c['attr'], 'word' => $c['word'], 'status' => $c['status']];
+			}
+		}
+		return $out;
+	}
+
+	public function procMoonsterPayrollTeamsTargets()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		$pay = self::_ym((string)Context::get('teams_pay'));
+		if (!$pay)
+		{
+			return new BaseObject(-1, '지급월을 다시 골라 주세요.');
+		}
+		$this->add('teams', $this->_teamsTargets(Board::list($pay), $pay));
+	}
+
+	/** 수집 칸 하나를 조회하고, 확인이 필요한 경우에만 teams_tmp에 둠 */
+	public function procMoonsterPayrollTeamsFetch()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		$bizno = preg_replace('/[^0-9]/', '', (string)Context::get('bizno'));
+		$attr = self::_ym((string)Context::get('attr')) ?? '';
+		if (strlen($bizno) !== 10 || $attr === '')
+		{
+			return new BaseObject(-1, '사업장·귀속월이 이상해요.');
+		}
+		$pay = self::_ym((string)Context::get('teams_pay')) ?? $this->pay;
+		$target = null;
+		$row = Board::findRow(Board::list($pay), $bizno);
+		foreach ($row['cells'] ?? [] as $candidate)
+		{
+			if ($candidate['attr'] === $attr && Board::isLiveCell($candidate) && in_array($attr, Sheet::attrsForPay($pay), true))
+			{
+				$target = $candidate;
+				break;
+			}
+		}
+		if (!$target)
+		{
+			$this->add('kind', 'skip');
+			$this->add('why', '시트 수집 칸의 규칙에 따라 가져오지 않아요.');
+			return;
+		}
+		$company = $row['company'];
+		$rule = Teams::ruleFor($target['word']);
+		$member = $this->_me();
+		$pdo = Store::pdo();
+		if (Context::get('first') === 'Y')
+		{
+			$pdo->prepare('DELETE FROM teams_tmp WHERE regdate < ?')->execute([date('YmdHis', time() - 86400)]);
+		}
+		$r = Teams::fetch($bizno, $attr);
+		
+		if ($r['http'] !== 200 || !is_array($r['body']['data'] ?? null))
+		{
+			$failure = Teams::why($r, $attr);
+			$this->add('kind', $failure[0]);
+			$this->add('why', $failure[1]);
+			if (!empty($failure[2]))
+			{
+				$this->add('request_id', $failure[2]);
+			}
+			return;
+		}
+		$data = $r['body']['data'];
+		try
+		{
+			$analysis = Teams::analysis($data, $attr, $pay);
+			$analysis['teams_response'] = $r['body'];
+			$analysis['teams_response']['requestId'] ??= $r['request_id'];
+			$analysis['snapshot_incomplete'] = Teams::snapshotIncomplete($data);
+			$new = Teams::sums($analysis);
+		}
+		catch (\Throwable $e)
+		{
+			$this->add('kind', 'err');
+			$this->add('why', '팀스 자료를 읽지 못했어요.');
+			return;
+		}
+		$this->add('sums', $new);
+
+		if (!$new)
+		{
+			$this->add('kind', 'none');
+			$this->add('why', '팀스 마감 자료에 지급 줄이 없어요');
+			return;
+		}
+		$file = Db::getFile($bizno, $attr);
+		$oldTabs = [];
+		if ($file && $file->source === 'teams')
+		{
+			foreach (Db::persons((int)$file->file_srl) as $person)
+			{
+				$oldTabs[$person['type']]['people'][] = $person;
+			}
+		}
+		$old = Teams::sums(['tabs' => $oldTabs]);
+		if ($file && $file->source === 'teams' && $old === $new)
+		{
+			$this->add('kind', 'same');
+			$this->add('why', '저장된 자료와 인원·지급액·소득세가 같아요.');
+			return;
+		}
+		$labels = Export::LABELS;
+		if (!$file || $file->source === 'excel' || $rule === 'check')
+		{
+			try
+			{
+				Db::saveFile($member, $bizno, $attr, $company, '팀스 T-7', $analysis, (int)($file->file_srl ?? 0));
+			}
+			catch (\Exception $e)
+			{
+				$this->add('kind', 'err');
+				$this->add('why', '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+				return;
+			}
+			Db::batchLog('teams', ['bizno' => $bizno, 'company' => $company, 'attr' => $attr, 'how' => $file ? 'replace' : 'new', 'filename' => '팀스 T-7'], (string)Context::get('run'));
+			$this->_recordTeamsLast($pay, (string)Context::get('run'));
+			$this->add('kind', 'saved');
+			$this->add('why', !$file ? '새 자료를 저장했어요.' : ($file->source === 'excel' ? '엑셀 자료를 팀스로 바꿔 저장했어요.' : '팀스 자료를 바꿔 저장했어요.'));
+			return;
+		}
+		$diff = [];
+		foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $type)
+		{
+			$o = $old[$type] ?? ['n' => 0, 'pay' => 0, 'tax' => 0];
+			$n = $new[$type] ?? ['n' => 0, 'pay' => 0, 'tax' => 0];
+			if ($o !== $n)
+			{
+				$diff[] = ($labels[$type] ?? $type) . ' · 인원 ' . $o['n'] . '→' . $n['n']
+					. ' · 지급액 ' . number_format($o['pay']) . '→' . number_format($n['pay'])
+					. ' · 소득세 ' . number_format($o['tax']) . '→' . number_format($n['tax']);
+			}
+		}
+		$analysis['expected_file'] = (int)($file->file_srl ?? 0);
+		$analysis['teams_run'] = (string)Context::get('run');
+		$analysis['teams_pay'] = $pay;
+		$analysis['teams_review'] = true;
+		$key = bin2hex(random_bytes(10));
+		$pdo->prepare('INSERT OR REPLACE INTO teams_tmp (tkey, member_srl, bizno, attr_ym, company, data, regdate) VALUES (?, ?, ?, ?, ?, ?, ?)')
+			->execute([$key, $member, $bizno, $attr, $company, Store::seal(json_encode($analysis, JSON_UNESCAPED_UNICODE)), date('YmdHis')]);
+		$this->add('key', $key);
+		$this->add('kind', 'ask');
+		$this->add('why', implode(' / ', $diff));
+	}
+
+	/**
+	 * 결과 창에서 체크한 것만 반영 (저장 기록에 '팀스' 한 줄로)
+	 */
+	public function procMoonsterPayrollTeamsApply()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		$member = $this->_me();
+		$pdo = Store::pdo();
+		$done = [];
+		$keysSaved = [];
+		$runs = [];
+		$boards = [];
+		$fail = [];
+		foreach (array_unique(array_filter(explode(',', preg_replace('/[^0-9a-f,]/', '', (string)Context::get('keys'))))) as $key)
+		{
+			$st = $pdo->prepare('SELECT * FROM teams_tmp WHERE tkey = ? AND member_srl = ? AND regdate >= ?');
+			$st->execute([$key, $member, date('YmdHis', time() - 86400)]);
+			$row = $st->fetch();
+			if (!$row)
+			{
+				$fail[] = '시간이 지나 결과가 사라졌어요 · 다시 가져와 주세요';
+				continue;
+			}
+			$analysis = json_decode(Store::open((string)$row->data), true);
+			if (!is_array($analysis) || empty($analysis['teams_review']))
+			{
+				$fail[] = (string)$row->company . ': 결과를 읽지 못했어요';
+				continue;
+			}
+			$reviewPay = (string)($analysis['teams_pay'] ?? '');
+			$boards[$reviewPay] ??= Board::list($reviewPay);
+			$site = Board::findRow($boards[$reviewPay], (string)$row->bizno);
+			if (!$site || !in_array((string)$row->attr_ym, Board::liveAttrs($site), true))
+			{
+				$fail[] = (string)$row->company . ': 시트 수집 칸이 바뀌었어요. 다시 가져와 주세요.';
+				continue;
+			}
+			try
+			{
+				$had = Db::getFile((string)$row->bizno, (string)$row->attr_ym) !== null;
+				Db::saveFile($member, (string)$row->bizno, (string)$row->attr_ym, (string)$row->company, '팀스 T-7', $analysis, (int)($analysis['expected_file'] ?? 0));
+				Db::batchLog('teams', ['bizno' => (string)$row->bizno, 'company' => (string)$row->company, 'attr' => (string)$row->attr_ym, 'how' => $had ? 'replace' : 'new', 'filename' => '팀스 T-7'], (string)($analysis['teams_run'] ?? ''));
+				$pdo->prepare('DELETE FROM teams_tmp WHERE tkey = ?')->execute([$key]);
+				$done[(string)$row->bizno] = true;
+				$keysSaved[] = $key;
+				$runs[$analysis['teams_pay']] = $analysis['teams_run'];
+			}
+			catch (\Exception $e)
+			{
+				$fail[] = (string)$row->company . ': ' . $e->getMessage();
+			}
+		}
+		foreach ($runs as $pay => $run)
+		{
+			$this->_recordTeamsLast((string)$pay, (string)$run);
+		}
+		$this->add('applied', count($done));
+		$this->add('saved_keys', $keysSaved);
+		$this->add('fail', $fail);
+	}
+
+	/** 팀스 가져오기 실행의 사업장 수를 저장 기록에서 집계 */
+	protected function _recordTeamsLast(string $pay, string $run): void
+	{
+		if (!preg_match('/^[a-f0-9]{32}$/D', $run))
+		{
+			return;
+		}
+		$log = Db::one("SELECT detail FROM moonster_payroll_log WHERE action = 'save_batch' AND member_srl = ? AND bizno = ? ORDER BY log_srl DESC LIMIT 1", [$this->_me(), $run]);
+		$items = json_decode((string)($log->detail ?? ''), true)['items'] ?? [];
+		$count = count(array_unique(array_column($items, 'bizno')));
+		Store::setSetting('teams_last_' . $pay, json_encode(['at' => date('YmdHis'), 'applied' => $count], JSON_UNESCAPED_UNICODE));
+	}
+
+	/** 지급월 범위의 시트 근거가 있는 사업장 × 귀속월 × 소득 */
+	protected function _savedRows(string $from, string $to): array
+	{
+		$pays = [];
+		[$y, $m] = [(int)substr($from, 0, 4), (int)substr($from, 4)];
+		while (count($pays) < 24)
+		{
+			$p = sprintf('%04d%02d', $y, $m);
+			$pays[] = $p;
+			if ($p >= $to)
+			{
+				break;
+			}
+			[$y, $m] = Sheet::shiftMonth($y, $m, 1);
+		}
+		$attrs = [];
+		foreach ($pays as $p)
+		{
+			foreach (Sheet::attrsForPay($p) as $a)
+			{
+				$attrs[$a] = true;
+			}
+		}
+		$agg = Db::savedAgg(array_keys($attrs));
+		$out = [];
+		foreach ($pays as $p)
+		{
+			$board = Board::list($p);
+			foreach ($board['rows'] as $row)
+			{
+				foreach (Board::exportAttrs($row, $p) as $a)
+				{
+					$f = $agg[$a][$row['bizno']] ?? null;
+					if (!$f)
+					{
+						continue;
+					}
+					$cell = null;
+					foreach ($row['cells'] as $c)
+					{
+						if ($c['attr'] === $a)
+						{
+							$cell = $c;
+						}
+					}
+					$types = $f['types'] ?: ['' => ['n' => 0, 'pay' => 0, 'tax' => 0]];
+					foreach ($types as $t => $v)
+					{
+						$out[] = [
+							'pay' => $p, 'bizno' => $row['bizno'], 'bizno_fmt' => $row['bizno_fmt'],
+							'company' => !empty($row['extra']) ? ($f['company'] ?: $row['company']) : $row['company'],
+							'ob' => $row['ob'], 'extra' => !empty($row['extra']),
+							'word' => $cell['word'] ?? '', 'status' => $cell['status'] ?? '',
+							'attr' => $a, 'type' => (string)$t, 'n' => $v['n'], 'amt' => $v['pay'], 'tax' => $v['tax'],
+							'src' => $f['source'], 'at' => $f['regdate'],
+						];
+					}
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** 신고월 범위 받기 (YYYY-MM 두 개, 24달까지) */
+	protected function _savedRange(): ?array
+	{
+		$from = self::_ym((string)Context::get('from')) ?? $this->pay;
+		$to = self::_ym((string)Context::get('to')) ?? $from;
+		if ($to < $from)
+		{
+			[$from, $to] = [$to, $from];
+		}
+		return [$from, $to];
+	}
+
+	public function procMoonsterPayrollSavedData()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		[$from, $to] = $this->_savedRange();
+		$this->add('from', $from);
+		$this->add('to', $to);
+		$this->add('rows', $this->_savedRows($from, $to));
+	}
+
+	/**
+	 * 한 파일로 받기: 고른 조건의 줄을 표 하나로 (지급월·소득·사업자번호·사업장·귀속월·인원·지급액·소득세)
+	 */
+	public function procMoonsterPayrollSavedExport()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		[$from, $to] = $this->_savedRange();
+		$pick = function ($name) {
+			$v = trim((string)Context::get($name));
+			return $v === '' ? null : array_flip(explode(',', $v));
+		};
+		$types = $pick('types');
+		$words = $pick('statuses');
+		$obs = $pick('obs');
+		$rows = [];
+		$biz = [];
+		$tseen = [];
+		foreach ($this->_savedRows($from, $to) as $r)
+		{
+			if (($types !== null && !isset($types[$r['type']])) || ($words !== null && !isset($words[$r['status'] !== '' ? $r['status'] : '기타'])) || ($obs !== null && !isset($obs[$r['ob'] !== '' ? $r['ob'] : '기타'])))
+			{
+				continue;
+			}
+			$biz[$r['bizno']] = true;
+			$tseen[$r['type']] = true;
+			$rows[] = [(int)substr($r['pay'], 4) . '월', Export::LABELS[$r['type']] ?? '-', $r['bizno'], $r['company'], substr($r['attr'], 0, 4) . '-' . substr($r['attr'], 4), $r['n'], $r['amt'], $r['tax']];
+		}
+		if (!$rows)
+		{
+			return new BaseObject(-1, '고른 조건에 맞는 저장 자료가 없어요.');
+		}
+		$same_year = substr($from, 0, 4) === substr($to, 0, 4);
+		$label = $from === $to ? (int)substr($from, 4) . '월' : ($same_year ? (int)substr($from, 4) . '~' . (int)substr($to, 4) . '월' : substr($from, 2, 2) . '년' . (int)substr($from, 4) . '월~' . substr($to, 2, 2) . '년' . (int)substr($to, 4) . '월');
+		$tnames = [];
+		foreach (Export::LABELS as $k => $v)
+		{
+			if (isset($tseen[$k]))
+			{
+				$tnames[] = mb_substr($v, 0, 2);
+			}
+		}
+		$filename = $label . ' 급여자료_' . count($biz) . '곳_' . implode('·', $tnames) . '.xlsx';
+		$job = $this->_job();
+		$token = bin2hex(random_bytes(12));
+		$dest = $job->dir('exports/') . $token . '.xlsx';
+		try
+		{
+			Xlsx::writeSimple($dest, '전체', ['지급월', '소득', '사업자번호', '사업장', '귀속월', '인원', '지급액', '소득세'], $rows, [5, 6, 7]);
+		}
+		catch (\Exception $e)
+		{
+			@unlink($dest);
+			return new BaseObject(-1, $e->getMessage());
+		}
+		$_SESSION['moonster_payroll_exports'][$token] = ['path' => $dest, 'filename' => $filename, 'ok' => true, 'checks' => [], 'bizno' => '', 'type' => 'all', 'attrs' => [], 'time' => time()];
+		Db::log('saved_export', '', ['from' => $from, 'to' => $to, 'rows' => count($rows), 'biz' => count($biz), 'filename' => $filename]);
+		$this->add('filename', $filename);
+		$this->add('url', $this->_url(['act' => 'dispMoonsterPayrollDownload', 'token' => $token]));
+	}
+
+	/**
+	 * 저장 자료 지우기: items = "사업자번호:귀속월,..." (고른 것 / 이 달 전체 / 해지 사업장 모두 화면에서 골라 보냄)
+	 */
+	public function procMoonsterPayrollSavedDelete()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Store::ready())
+		{
+			return new BaseObject(-1, '급여 자료 DB 파일이 연결되지 않았어요.');
+		}
+		$done = [];
+		foreach (array_unique(array_filter(explode(',', (string)Context::get('items')))) as $it)
+		{
+			[$b, $a] = array_pad(explode(':', $it, 2), 2, '');
+			$b = preg_replace('/[^0-9]/', '', $b);
+			$a = self::_ym($a) ?? '';
+			if (strlen($b) !== 10 || $a === '' || count($done) >= 1000)
+			{
+				continue;
+			}
+			$f = Db::getFile($b, $a);
+			if ($f)
+			{
+				Db::deleteFile($b, $a);
+				$done[] = ['bizno' => $b, 'company' => (string)$f->company, 'attr' => $a, 'people' => (int)$f->people];
+			}
+		}
+		if ($done)
+		{
+			Db::log('saved_delete', '', ['why' => mb_substr((string)Context::get('why'), 0, 20), 'items' => $done]);
+		}
+		$this->add('deleted', count($done));
+	}
 	public function procMoonsterPayrollSaveConfig()
 	{
 		if ($error = $this->_guard())
@@ -1278,11 +2090,24 @@ class Front extends Base
 			$this->_flash('ok', lang('moonster_payroll.moonster_payroll_msg_config_saved') . ($notes ? ' · ' . implode(' · ', $notes) : ''));
 			return;
 		}
+		if ($tab === 'teams')
+		{
+			try
+			{
+				Teams::saveSettings((array)Context::getRequestVars());
+			}
+			catch (\Exception $e)
+			{
+				$this->_flash('danger', $e->getMessage());
+				return;
+			}
+			$this->_flash('ok', '팀스 연결 설정을 DB 파일에 저장했어요');
+			return;
+		}
 		if ($tab === 'sheet')
 		{
-			$in = (array)Context::getRequestVars();
-			unset($in['key_path']);
-			if ($why = Config::applyForm($config, $in, $_FILES['key_file'] ?? null))
+			$before = $config->sheet_id . '|' . $config->sheet_tab;
+			if ($why = Config::applyForm($config, (array)Context::getRequestVars()))
 			{
 				$this->_flash('danger', $why);
 				return;
@@ -1292,7 +2117,10 @@ class Front extends Base
 			{
 				return $output;
 			}
-			Sheet::clearCache();
+			if ($before !== $config->sheet_id . '|' . $config->sheet_tab)
+			{
+				Sheet::clearCache();
+			}
 		}
 		elseif ($tab === 'access')
 		{
@@ -1344,9 +2172,55 @@ class Front extends Base
 	}
 
 	/**
-	 * 목록이 오래된 시트 보관본으로 떴을 때 화면 JS 가 뒤에서 부름: 시트를 새로 읽고 바뀌었는지 알려 줌
+	 * 보관본 정보 (머리: 업데이트 시각·사람)
 	 */
-	public function procMoonsterPayrollSheetRefresh()
+	protected static function _sheetMeta(array $meta, int $fetched): array
+	{
+		$saved = (int)($meta['saved'] ?? $fetched);
+		return [
+			'saved' => $saved,
+			'saved_at' => $saved ? (date('Ymd', $saved) === date('Ymd') ? date('H:i', $saved) : date('m-d H:i', $saved)) : '',
+			'by_member' => (int)($meta['by_member'] ?? 0),
+			'by_nick' => (string)($meta['by_nick'] ?? ''),
+		];
+	}
+
+	/**
+	 * conf/info.xml 의 버전 (화면 맨 아래 표시 · app.js 버전과 다르면 경고)
+	 */
+	protected static function _version(): string
+	{
+		$xml = @simplexml_load_file(\RX_BASEDIR . 'modules/moonster_payroll/conf/info.xml');
+		return $xml ? trim((string)$xml->version) : '';
+	}
+
+	protected function _me(): int
+	{
+		return (int)Context::get('logged_info')->member_srl;
+	}
+
+	/**
+	 * 새로 읽은 시트 값 (reuse 면 10분 안에 누가 읽어 둔 것 그대로)
+	 * @throws \Exception
+	 */
+	protected function _fresh(Sheet $sheet, object $config, bool $reuse): array
+	{
+		$p = $sheet->pending();
+		if ($reuse && $p && time() - (int)$p['fetched'] < Sheet::PENDING_SECONDS)
+		{
+			return $p;
+		}
+		$tok = GAuth::accessToken($config, $this->_me());
+		$data = $sheet->withToken($tok['token'])->fetch();
+		$sheet->savePending($data, $this->_me());
+		return $data;
+	}
+
+	/**
+	 * 뒤에서 10분마다 (JSON): 보관본 정보 + (구글 연결한 회원만) 시트가 바뀌었는지 숫자만
+	 *  - 화면 목록은 안 바꿈. 노란 줄 [바뀜 N곳][요청 N곳], 다른 사람이 업데이트했으면 파란 알약
+	 */
+	public function procMoonsterPayrollSheetCheck()
 	{
 		if ($error = $this->_guard())
 		{
@@ -1355,18 +2229,167 @@ class Front extends Base
 		$config = Config::get();
 		if (!Config::isReady($config))
 		{
-			return new BaseObject(-1, 'not_ready');
+			$this->add('skip', 'not_ready');
+			return;
+		}
+		$sheet = (new Sheet($config))->forPay($this->pay);
+		$cache = $sheet->cache();
+		$meta = $cache['meta'] ?? [];
+		$this->add('cache', self::_sheetMeta($meta, (int)($cache['fetched'] ?? 0)) + ['hash' => (string)($cache['hash'] ?? ''), 'applied' => $meta['applied'] ?? [], 'pay' => (string)($meta['pay'] ?? '')]);
+		if (!Db::rxReady() || !GAuth::get($this->_me()))
+		{
+			$this->add('skip', 'no_google');
+			return;
+		}
+		if (!$cache)
+		{
+			$this->add('skip', 'not_loaded');
+			return;
 		}
 		try
 		{
-			$r = (new Sheet($config))->payTargets($this->pay, true);
+			$fresh = $this->_fresh($sheet, $config, true);
+			$changes = SheetSync::diff($config, $this->pay, $cache, $fresh);
+		}
+		catch (\Exception $e)
+		{
+			$this->add('skip', 'error');
+			$this->add('error', $e->getMessage());
+			return;
+		}
+		$this->add('changed', count($changes));
+		$this->add('req', count(array_filter($changes, function ($c) { return $c['req']; })));
+		$this->add('checked', date('H:i', (int)$fresh['fetched']));
+	}
+
+	/**
+	 * [시트 업데이트하기] (JSON): 내 구글 계정으로 읽고 바뀐 사업장 목록 + 점검 필요
+	 *  - 보관본이 아직 없으면(처음) 바로 보관본으로 저장 (first)
+	 *  - reuse=Y (노란 줄 숫자를 눌렀을 때): 10분 안에 읽어 둔 값을 그대로 씀
+	 */
+	public function procMoonsterPayrollSheetDiff()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		$config = Config::get();
+		if (!Config::isReady($config))
+		{
+			return new BaseObject(-1, '설정 › 구글 시트에서 시트 주소를 먼저 넣어 주세요.');
+		}
+		if (!Db::rxReady() || !GAuth::get($this->_me()))
+		{
+			$this->add('need_google', true);
+			$this->add('oauth_ready', GAuth::ready($config));
+			return;
+		}
+		$sheet = (new Sheet($config))->forPay($this->pay);
+		try
+		{
+			$fresh = $this->_fresh($sheet, $config, Context::get('reuse') === 'Y');
+			$cache = $sheet->cache();
+			if (!$cache)
+			{
+				$r = Board::list($this->pay, $fresh);
+				if ($r['error'] !== '')
+				{
+					throw new \Exception($r['error']);
+				}
+				$sheet->saveCache($fresh['values'], (int)$fresh['fetched'], ['by_member' => $this->_me(), 'by_nick' => (string)Context::get('logged_info')->nick_name, 'applied' => [], 'pay' => $this->pay, 'first' => true]);
+				$sheet->dropPending();
+				Db::log('sheet_update', '', ['pay' => $this->pay, 'tab' => $sheet->tab(), 'first' => true]);
+				$this->add('first', true);
+				$this->add('rows', count($r['rows']));
+				return;
+			}
+			$changes = SheetSync::diff($config, $this->pay, $cache, $fresh);
+			$checks = SheetSync::checks($config, $this->pay, $fresh);
 		}
 		catch (\Exception $e)
 		{
 			return new BaseObject(-1, $e->getMessage());
 		}
-		$this->add('changed', (string)Context::get('hash') !== $r['hash']);
-		$this->add('fetched', date('m-d H:i', $r['fetched']));
+		if (!$changes && $fresh['hash'] !== $cache['hash'])
+		{
+			// 이 지급월과 상관없는 곳만 바뀜 → 조용히 보관본을 새 값으로 (알릴 사업장 없음)
+			$sheet->saveCache($fresh['values'], (int)$fresh['fetched'], ['by_member' => $this->_me(), 'by_nick' => (string)Context::get('logged_info')->nick_name, 'applied' => [], 'pay' => $this->pay]);
+			$sheet->dropPending();
+		}
+		$this->add('changes', array_values($changes));
+		$this->add('checks', $checks);
+		$this->add('hash', $fresh['hash']);
+		$this->add('fetched', date('m-d H:i', (int)$fresh['fetched']));
+		$this->add('tab', $sheet->tab());
+	}
+
+	/**
+	 * 고른 사업장만 보관본에 반영 (JSON, biznos=쉼표, hash=SheetDiff 의 hash)
+	 */
+	public function procMoonsterPayrollSheetApply()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		$config = Config::get();
+		$sheet = (new Sheet($config))->forPay($this->pay);
+		$fresh = $sheet->pending();
+		if (!$fresh || $fresh['hash'] !== (string)Context::get('hash'))
+		{
+			return new BaseObject(-1, '그사이 시트를 다시 읽었어요. ⟳ 시트 업데이트하기를 다시 눌러 주세요.');
+		}
+		$cache = $sheet->cache();
+		try
+		{
+			$changes = $cache ? SheetSync::diff($config, $this->pay, $cache, $fresh) : [];
+			$want = array_filter(array_map(function ($b) { return preg_replace('/[^0-9]/', '', $b); }, explode(',', (string)Context::get('biznos'))));
+			$pick = array_values(array_intersect(array_map('strval', array_keys($changes)), $want));
+			if ($cache && !$pick)
+			{
+				return new BaseObject(-1, '반영할 사업장을 골라 주세요.');
+			}
+			$keep = array_values(array_diff(array_map('strval', array_keys($changes)), $pick));
+			$m = $cache ? SheetSync::merge($config, $this->pay, $cache, $fresh, $keep) : ['values' => $fresh['values'], 'all' => true];
+		}
+		catch (\Exception $e)
+		{
+			return new BaseObject(-1, $e->getMessage());
+		}
+		if ($m['all'])
+		{
+			$pick = array_map('strval', array_keys($changes));
+			$keep = [];
+		}
+		$applied = [];
+		foreach ($pick as $b)
+		{
+			$applied[] = ['bizno' => $b, 'company' => $changes[$b]['company'], 'items' => array_slice($changes[$b]['items'], 0, 6)];
+		}
+		$sheet->saveCache($m['values'], (int)$fresh['fetched'], ['by_member' => $this->_me(), 'by_nick' => (string)Context::get('logged_info')->nick_name, 'applied' => array_slice($applied, 0, 200), 'pay' => $this->pay]);
+		if (!$keep)
+		{
+			$sheet->dropPending();
+		}
+		Db::log('sheet_update', '', ['pay' => $this->pay, 'tab' => $sheet->tab(), 'applied' => $pick, 'left' => count($keep), 'all' => $m['all']]);
+		$this->add('applied', count($pick));
+		$this->add('left', count($keep));
+		$this->add('all', $m['all']);
+	}
+
+	/**
+	 * 회원별 화면 기억 저장 (JSON, key·value)
+	 */
+	public function procMoonsterPayrollSavePref()
+	{
+		if ($error = $this->_guard())
+		{
+			return $error;
+		}
+		if (!Prefs::set($this->_me(), (string)Context::get('key'), (string)Context::get('value')))
+		{
+			return new BaseObject(-1, '저장하지 못했습니다.');
+		}
 	}
 
 	/**

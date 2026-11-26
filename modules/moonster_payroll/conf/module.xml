@@ -8,9 +8,22 @@
 		<action name="procMoonsterPayrollRemove" class="Controllers\Front" />
 		<action name="procMoonsterPayrollSetAttr" class="Controllers\Front" />
 		<action name="procMoonsterPayrollAssign" class="Controllers\Front" />
+		<!-- 덮어쓰기 확인 (0.17.3, JSON): 이미 저장된 사업장·귀속월인지 -->
+		<action name="procMoonsterPayrollExisting" class="Controllers\Front" />
 		<action name="procMoonsterPayrollSaveConfig" class="Controllers\Front" />
-		<!-- 목록이 오래된 시트 보관본으로 떴을 때 뒤에서 새로 읽기 (JSON) -->
-		<action name="procMoonsterPayrollSheetRefresh" class="Controllers\Front" />
+		<action name="procMoonsterPayrollStore" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSavedData" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSavedExport" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSavedDelete" class="Controllers\Front" />
+		<action name="procMoonsterPayrollTeamsTargets" class="Controllers\Front" />
+		<action name="procMoonsterPayrollTeamsFetch" class="Controllers\Front" />
+		<action name="procMoonsterPayrollTeamsApply" class="Controllers\Front" />
+		<!-- 시트 업데이트하기 (0.17.1, JSON): 뒤에서 바뀜 확인 / 내 구글 계정으로 읽고 바뀐 사업장 보기 / 고른 사업장만 반영 -->
+		<action name="procMoonsterPayrollSheetCheck" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSheetDiff" class="Controllers\Front" />
+		<action name="procMoonsterPayrollSheetApply" class="Controllers\Front" />
+		<!-- 회원별 화면 기억 (상세 양식, 업로드 현황 펼침) -->
+		<action name="procMoonsterPayrollSavePref" class="Controllers\Front" />
 		<!-- 내 정보: 로그인 이메일·비밀번호 바꾸기 (지금 비밀번호 확인) -->
 		<action name="procMoonsterPayrollSaveAccount" class="Controllers\Front" />
 		<!-- 분류 관리 (한 탭 저장 / 한 줄 바로 분류, JSON) · 처음 본 수당 창 닫기 -->
@@ -30,7 +43,7 @@
 
 		<!-- 관리자 -->
 		<action name="dispMoonster_payrollAdminIndex" class="Controllers\Admin" admin-index="true" menu-name="moonster_payroll" />
-		<!-- 관리자: 구글 시트 설정(시트 ID·탭·서비스 계정 키 경로) 저장·연결 확인 -->
+		<!-- 관리자: 구글 시트 설정(시트 ID·탭) 저장 -->
 		<action name="procMoonster_payrollAdminSaveConfig" class="Controllers\Admin" />
 	</actions>
 
@@ -41,7 +54,7 @@
 
 	<menus>
 		<menu name="moonster_payroll" type="all">
-			<title xml:lang="ko">급여 엑셀 변환</title>
+			<title xml:lang="ko">급여 관리</title>
 			<title xml:lang="en">Payroll Excel</title>
 		</menu>
 	</menus>

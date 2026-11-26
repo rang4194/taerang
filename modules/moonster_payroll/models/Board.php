@@ -19,12 +19,15 @@ class Board
 	}
 
 	/**
-	 * @return array ['rows','attrs','labels','error','fetched','stale','hash','hidden','tab','mmemo_found']
+	 * 시트 보관본으로만 만듦 (시트를 새로 읽지 않음). 보관본이 없으면 error = 'not_loaded'
+	 *
+	 * @param array|null $data 보관본 대신 쓸 시트 값
+	 * @return array ['rows','attrs','labels','error','fetched','hash','hidden','tab','mmemo_found','meta']
 	 */
-	public static function list(string $pay, bool $refresh = false, bool $allow_stale = true): array
+	public static function list(string $pay, ?array $data = null): array
 	{
 		$attrs = Sheet::attrsForPay($pay);
-		$out = ['rows' => [], 'attrs' => $attrs, 'labels' => [], 'error' => '', 'fetched' => 0, 'stale' => false, 'hash' => '', 'hidden' => 0, 'tab' => '', 'mmemo_found' => false];
+		$out = ['rows' => [], 'attrs' => $attrs, 'labels' => [], 'error' => '', 'fetched' => 0, 'stale' => false, 'hash' => '', 'hidden' => 0, 'tab' => Config::tabFor(Config::get(), $pay), 'mmemo_found' => false, 'meta' => []];
 		$config = Config::get();
 		$sheet = null;
 		if (!Config::isReady($config))
@@ -35,15 +38,15 @@ class Board
 		{
 			try
 			{
-				$sheet = (new Sheet($config))->payTargets($pay, $refresh, $allow_stale);
-				foreach (['fetched', 'stale', 'hash', 'hidden', 'tab', 'mmemo_found'] as $k)
+				$sheet = (new Sheet($config))->useData($data)->payTargets($pay);
+				foreach (['fetched', 'hash', 'hidden', 'tab', 'mmemo_found', 'meta'] as $k)
 				{
 					$out[$k] = $sheet[$k];
 				}
 			}
 			catch (\Exception $e)
 			{
-				$out['error'] = $e->getMessage();
+				$out['error'] = $e->getCode() === 404 ? 'not_loaded' : $e->getMessage();
 			}
 		}
 		$files = Db::filesByAttr($attrs);
@@ -89,7 +92,7 @@ class Board
 			{
 				$note[$cl['word']] = true;
 			}
-			if ($cl['status'] !== '' && $cl['status'] !== '대상 아님')
+			if (self::isLiveCell($cl))
 			{
 				$live++;
 			}
@@ -113,7 +116,7 @@ class Board
 				$up[$a] = ['people' => (int)$files[$a][$r['bizno']]->people, 'regdate' => (string)$files[$a][$r['bizno']]->regdate, 'filename' => (string)$files[$a][$r['bizno']]->filename];
 			}
 		}
-		$ob = in_array($r['ob'], self::OB, true) ? $r['ob'] : ($r['state'] === '해지' ? '해지' : ($r['ob'] !== '' ? $r['ob'] : ''));
+		$ob = $r['state'] === '해지' ? '해지' : (string)$r['ob'];
 		return [
 			'bizno' => $r['bizno'],
 			'bizno_fmt' => Analyzer::formatBizno($r['bizno']),
@@ -133,6 +136,25 @@ class Board
 			'up' => $up,
 			'extra' => false,
 		];
+	}
+
+	public static function isLiveCell(array $cell): bool
+	{
+		return trim((string)($cell['word'] ?? '')) !== '' && ($cell['status'] ?? '') !== '대상 아님';
+	}
+
+	public static function liveAttrs(array $row): array
+	{
+		return array_values(array_unique(array_column(array_filter($row['cells'] ?? [], [self::class, 'isLiveCell']), 'attr')));
+	}
+
+	public static function exportAttrs(?array $row, string $pay): array
+	{
+		if (!$row || !empty($row['extra']))
+		{
+			return [$pay];
+		}
+		return array_values(array_intersect(Sheet::attrsForPay($pay), self::liveAttrs($row)));
 	}
 
 	public static function findRow(array $list, string $bizno): ?array
@@ -155,13 +177,20 @@ class Board
 	public static function detail(string $bizno, string $pay, ?array $row): array
 	{
 		$attrs = Sheet::attrsForPay($pay);
-		$sets = [];
+		$allowed = self::exportAttrs($row, $pay);
+		$sets = array_fill_keys($allowed ?: [$pay], []);
 		$files = [];
+		$other = [];
 		foreach ($attrs as $a)
 		{
 			$f = Db::getFile($bizno, $a);
 			if ($f)
 			{
+				if (!in_array($a, $allowed, true))
+				{
+					$other[] = $a;
+					continue;
+				}
 				$files[$a] = $f;
 				$sets[$a] = Db::persons((int)$f->file_srl);
 			}
@@ -177,24 +206,24 @@ class Board
 		$views = [];
 		foreach ($sets as $a => $people)
 		{
-			$views[$a] = self::_view([$a => $people], $pay);
+			$views[$a] = self::_view([$a => $people], $pay, $bizno);
 		}
 		if (count($sets) > 1)
 		{
-			$views = ['sum' => self::_view($sets, $pay)] + $views;
+			$views = ['sum' => self::_view($sets, $pay, $bizno)] + $views;
 		}
 		$file_info = [];
 		foreach ($files as $a => $f)
 		{
-			$file_info[$a] = ['filename' => (string)$f->filename, 'regdate' => (string)$f->regdate, 'people' => (int)$f->people];
+			$file_info[$a] = ['source' => (string)$f->source, 'snapshot_incomplete' => !empty(json_decode((string)$f->meta, true)['snapshot_incomplete']), 'filename' => (string)$f->filename, 'regdate' => (string)$f->regdate, 'people' => (int)$f->people];
 		}
-		return ['row' => $row, 'bizno' => $bizno, 'company' => $company ?: Analyzer::formatBizno($bizno), 'attrs' => array_map('strval', array_keys($sets)), 'views' => $views, 'files' => $file_info];
+		return ['row' => $row, 'bizno' => $bizno, 'company' => $company ?: Analyzer::formatBizno($bizno), 'attrs' => array_map('strval', array_keys($sets)), 'views' => $views, 'files' => $file_info, 'other_attrs' => $other];
 	}
 
 	/**
 	 * 귀속월 묶음 하나 (합계 또는 한 달)의 소득별 표
 	 */
-	protected static function _view(array $sets, string $pay): array
+	protected static function _view(array $sets, string $pay, string $bizno): array
 	{
 		$types = [];
 		$order = ['wage', 'daily', 'biz', 'etc'];
@@ -219,11 +248,32 @@ class Board
 				$x['tax'] += Analyzer::num($p['cells']['소득세'] ?? 0);
 				$x['local'] += Analyzer::num($p['cells']['지방소득세'] ?? 0);
 				$x['attrs'][$attr] = true;
+				foreach ($p['missing_amounts'] ?? [] as $head)
+				{
+					$x['missing'][$head] = true;
+				}
+				if ($t !== 'wage')
+				{
+					$name = (string)($p['income_name'] ?? $p['cells']['소득구분'] ?? '');
+					$x['details'][] = [
+						'person' => (string)($p['name'] ?? ''), 'name' => $name, 'missing_name' => ($name === '' || ctype_digit($name)) && in_array($t, ['biz', 'etc'], true),
+						'cost' => $p['necessary_expense'] ?? $p['cells']['필요경비'] ?? null,
+						'pay' => $p['pay'], 'employment' => $p['employment_insurance'] ?? null,
+						'industrial' => $p['industrial_insurance'] ?? null,
+						'work_days' => $p['cells']['근무일수'] ?? null, 'last_day' => $p['cells']['최종근무일'] ?? null,
+					];
+				}
 				if ($t === 'wage')
 				{
 					foreach ($p['pay_items'] ?? [] as [$k, $v])
 					{
 						$x['allow'][$k] = ($x['allow'][$k] ?? 0) + (int)$v;
+						$rule = Dict::allowType((string)$k, $bizno);
+						$taxFree = $p['tax_free'][$k] ?? null;
+						if ($v != 0 && $rule !== '' && is_bool($taxFree) && $taxFree !== ($rule !== '과세'))
+						{
+							$x['allow_conflict'][$k] = $taxFree;
+						}
 					}
 					foreach ($p['ded_items'] ?? [] as [$k, $v])
 					{
@@ -265,12 +315,22 @@ class Board
 			$allow = [];
 			foreach ($x['allow'] as $k => $v)
 			{
-				if ($v <= 0)
+				if ($v === 0 && empty($x['missing'][$k]))
 				{
 					continue;
 				}
-				$ty = Dict::allowType((string)$k);
-				$allow[] = ['k' => (string)$k, 'v' => $v, 'type' => $ty];
+				$ty = Dict::allowType((string)$k, $bizno);
+				$reason = $ty === '' ? '처음 본 수당' : '';
+				if (isset($x['allow_conflict'][$k]))
+				{
+					$reason = $x['allow_conflict'][$k] ? '팀스는 비과세로 보냈어요' : '팀스는 과세로 보냈어요';
+					$ty = '';
+				}
+				$allow[] = ['k' => (string)$k, 'v' => isset($x['missing'][$k]) ? null : $v, 'type' => $ty, 'reason' => $reason];
+				if ($reason !== '')
+				{
+					$total['allow_warning'] = true;
+				}
 				if ($ty === '미제출비과세')
 				{
 					$x['nosub'] += $v;
@@ -281,15 +341,15 @@ class Board
 			foreach (self::INSURANCE as $label)
 			{
 				$v = (int)($x['ins'][$label] ?? 0);
-				$ins[] = ['k' => $label, 'v' => $v];
+				$ins[] = ['k' => $label, 'v' => isset($x['missing'][$label]) || ($label === '장기요양' && isset($x['missing']['장기요양보험료'])) ? null : $v];
 				$ins_sum += $v;
 			}
 			$ded = [];
 			foreach ($x['ded'] as $k => $v)
 			{
-				if ($v > 0)
+				if ($v != 0 || isset($x['missing'][$k]))
 				{
-					$ded[] = ['k' => (string)$k, 'v' => $v];
+					$ded[] = ['k' => (string)$k, 'v' => isset($x['missing'][$k]) ? null : $v];
 				}
 			}
 			$x['allow'] = $allow;
@@ -303,6 +363,13 @@ class Board
 			{
 				$total['people'] += $x['people'];
 				$total['pay'] += $x['pay'] - $x['nosub'];
+				foreach (['지급액계' => 'pay', '지급총액' => 'pay', '소득세' => 'tax', '지방소득세' => 'local'] as $head => $field)
+				{
+					if (!empty($x['missing'][$head]))
+					{
+						$total['missing'][$field] = true;
+					}
+				}
 				$total['tax'] += $x['tax'];
 				$total['local'] += $x['local'];
 				$total['nosub'] += $x['nosub'];

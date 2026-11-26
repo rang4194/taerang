@@ -1,0 +1,149 @@
+<style>
+.moon-wehago{max-width:1220px;margin:0 auto;padding:25px 24px;color:#172943;font:15px/1.5 "Malgun Gothic",sans-serif}
+.moon-wehago *{box-sizing:border-box}
+.moon-wehago h1{margin:0 0 14px;font-size:26px}
+.moon-wehago-panel{background:#fff;border:1px solid #d5e0ed;border-radius:12px;overflow:hidden}
+.moon-wehago-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 15px;background:#eef3fa;border-bottom:1px solid #d5e0ed;color:#45607b}
+.moon-wehago-refresh{padding:6px 12px;border:1px solid #afc2db;border-radius:6px;background:#fff;color:#254a97;font:inherit;cursor:pointer}
+.moon-wehago-frame{display:block;width:100%;height:clamp(360px,72vh,1000px);border:0;background:#fff}
+.moon-wehago-help{margin:10px 0 0;color:#53647b;font-size:13px}
+@media(max-width:720px){.moon-wehago{padding:18px 12px}}
+.moon-wehago-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:16px}
+.moon-console{border-radius:12px;background:#202631;color:#edf2f9;padding:18px;min-width:0}
+.moon-console h2{margin:0;font-size:18px}.moon-console h3{font-size:14px;margin:20px 0 8px}
+.moon-console pre{margin:8px 0 12px;background:#151a21;color:#d2edcc;padding:12px;border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:860px){.moon-wehago-grid{grid-template-columns:1fr}}
+.moon-view-switch{display:flex;gap:8px;margin-bottom:14px}.moon-view-switch button[aria-pressed="true"]{background:#3158aa;color:#fff}
+.moon-wehago-grid:not(.moon-devtools-open){grid-template-columns:1fr}.moon-wehago-grid:not(.moon-devtools-open) .moon-console{display:none}
+.moon-console-buttons{display:flex;gap:8px;flex-wrap:wrap}.moon-console button:disabled{opacity:.6}
+.moon-result-only .moon-view-switch,.moon-result-only .moon-console,.moon-result-only #moon-wehago-refresh{display:none}
+.moon-result-preview{display:block;width:100%;height:auto;background:#fff}.moon-result-preview[hidden]{display:none}
+.moon-wehago-frame.moon-preview-active{display:none}
+.moon-headless-view .moon-wehago-panel,.moon-headless-view .moon-wehago-help{display:none}
+.moon-headless-view .moon-wehago-grid{grid-template-columns:1fr}
+.moon-headless-preview{display:block;width:100%;height:auto;margin-top:12px;border-radius:7px}
+.moon-headless-preview[hidden]{display:none}
+</style>
+<section class="moon-wehago" id="moon-wehago-workspace" aria-labelledby="moon-wehago-heading">
+    <h1 id="moon-wehago-heading">위하고</h1>
+    <div class="moon-view-switch" role="group" aria-label="화면 보기">
+    <button class="moon-wehago-refresh" id="moon-devtools" type="button" aria-pressed="true">개발자 도구 화면</button>
+    <button class="moon-wehago-refresh" id="moon-headless" type="button" aria-pressed="false">헤드리스 모드</button>
+</div>
+<div class="moon-wehago-grid" id="moon-view">
+    <div class="moon-wehago-panel">
+        <div class="moon-wehago-tools">
+            <span>www.wehago.com</span>
+            <button class="moon-wehago-refresh" id="moon-wehago-refresh" type="button" aria-controls="moon-wehago-frame">새로고침</button>
+        </div>
+        <img id="moon-result-preview" class="moon-result-preview" alt="실행용 Chrome의 마지막 위하고 화면" hidden>
+        <iframe class="moon-wehago-frame" id="moon-wehago-frame" title="위하고 업무 화면" src="https://www.wehago.com/"></iframe>
+    </div>
+    <aside class="moon-console" aria-labelledby="moon-console-heading">
+        <h2 id="moon-console-heading">개발자 도구 · Console</h2>
+        <p id="moon-mode-help">실행 결과는 콘솔에 표시합니다. 위하고 화면은 실행용 Chrome을 시작하거나 갱신할 때 가져옵니다.</p>
+        <div class="moon-console-buttons" cond="$moon_wehago_can_query" id="moon-console-buttons">
+            <button type="button" class="moon-wehago-refresh" data-operation="launch">실행용 Chrome 시작</button>
+            <button type="button" class="moon-wehago-refresh" data-operation="stop">실행용 Chrome 종료</button>
+            <button type="button" class="moon-wehago-refresh" data-operation="service">서비스 소개 누르기</button>
+            <button type="button" class="moon-wehago-refresh" data-operation="home">홈페이지로 가기</button>
+            <button type="button" class="moon-wehago-refresh" data-operation="title">제목 조회</button>
+            <button type="button" class="moon-wehago-refresh" data-operation="snapshot">실행용 Chrome 갱신</button>
+        </div>
+        <p cond="!$moon_wehago_can_query">실행하려면 라이믹스 관리자 계정으로 로그인하세요.</p>
+        <h3>콘솔 출력</h3>
+        <pre id="moon-console-result" role="status">실행 대기 중</pre>
+        <img id="moon-headless-preview" class="moon-headless-preview" alt="헤드리스 Chrome의 마지막 위하고 캡처" hidden>
+    </aside>
+    </div>
+    <p class="moon-wehago-help">내장 화면에서 접속이 제한되면 <a href="https://www.wehago.com/">현재 탭에서 위하고 열기</a>를 이용하세요.</p>
+</section>
+<script>
+(function () {
+    const headlessTab = document.getElementById('moon-headless');
+    const devtools = document.getElementById('moon-devtools');
+    const grid = document.getElementById('moon-view');
+    const output = document.getElementById('moon-console-result');
+    const controls = document.getElementById('moon-console-buttons');
+    const workspace = document.getElementById('moon-wehago-workspace');
+    const heading = document.getElementById('moon-console-heading');
+    const help = document.getElementById('moon-mode-help');
+    const launch = controls?.querySelector('[data-operation="launch"]');
+    const stop = controls?.querySelector('[data-operation="stop"]');
+    const headlessPreview = document.getElementById('moon-headless-preview');
+    const snapshot = controls?.querySelector('[data-operation="snapshot"]');
+    let mode = 'visible';
+    function applyView() {
+        const resultOnly = location.hash === '#result';
+        mode = location.hash === '#headless' ? 'headless' : 'visible';
+        const hiddenChrome = mode === 'headless';
+        workspace.classList.toggle('moon-result-only', resultOnly);
+        workspace.classList.toggle('moon-headless-view', hiddenChrome);
+        grid.classList.toggle('moon-devtools-open', !resultOnly);
+        devtools.setAttribute('aria-pressed', String(!hiddenChrome));
+        headlessTab.setAttribute('aria-pressed', String(hiddenChrome));
+        heading.textContent = hiddenChrome ? '헤드리스 모드 · 실행 결과' : '개발자 도구 · Console';
+        help.textContent = hiddenChrome
+            ? 'Chrome 창을 띄우지 않고 실행하며, 결과는 여기에 표시합니다.'
+            : '위하고 화면은 실행용 Chrome을 시작하거나 갱신할 때 가져옵니다.';
+        if (launch) launch.textContent = hiddenChrome ? '헤드리스 시작' : '실행용 Chrome 시작';
+        if (stop) stop.textContent = hiddenChrome ? '헤드리스 종료' : '실행용 Chrome 종료';
+        if (snapshot) snapshot.textContent = hiddenChrome ? '현재 화면 캡처' : '실행용 Chrome 갱신';
+        headlessPreview.hidden = !hiddenChrome || !headlessPreview.hasAttribute('src');
+        output.textContent = '실행 대기 중';
+    }
+    window.addEventListener('hashchange', applyView);
+    applyView();
+    devtools.addEventListener('click', () => { location.hash = 'devtools'; });
+    headlessTab.addEventListener('click', () => { location.hash = 'headless'; });
+    document.getElementById('moon-wehago-refresh').addEventListener('click', () => {
+        const frame = document.getElementById('moon-wehago-frame');
+        frame.setAttribute('src', frame.getAttribute('src'));
+    });
+    if (!controls) return;
+    function request(operation) {
+        return Rhymix.ajax('moonster_wehago.procMoonster_wehagoQuery', {moon_operation: operation, moon_mode: mode});
+    }
+    const buttons = [...controls.querySelectorAll('button')];
+    buttons.forEach((button) => button.addEventListener('click', async () => {
+        buttons.forEach((control) => { control.disabled = true; });
+        devtools.disabled = headlessTab.disabled = true;
+        output.textContent = ({launch: 'Chrome 시작 중…', stop: 'Chrome 종료 중…'})[button.dataset.operation] || '실행 중…';
+        try {
+            const operation = button.dataset.operation;
+            if (operation !== 'snapshot') {
+                const response = await request(operation);
+                output.textContent = response.moon_wehago_result || '실행 결과가 없습니다.';
+                if (operation !== 'launch' || mode !== 'visible') return;
+            }
+            try {
+                const response = await request('snapshot');
+                const image = response.moon_wehago_result || '';
+                if (!image.startsWith('data:image/jpeg;base64,')) {
+                    throw new Error(image || '결과 화면을 가져오지 못했습니다.');
+                }
+                if (mode === 'headless') {
+                    headlessPreview.src = image;
+                    headlessPreview.hidden = false;
+                    output.textContent = '현재 위하고 화면을 캡처했습니다.';
+                    return;
+                }
+                const preview = document.getElementById('moon-result-preview');
+                preview.src = image;
+                preview.hidden = false;
+                document.getElementById('moon-wehago-frame').classList.add('moon-preview-active');
+                document.querySelector('.moon-wehago-tools span').textContent = '실행용 Chrome · 최근 결과 화면';
+                if (operation === 'snapshot') output.textContent = '실행용 Chrome 화면을 갱신했습니다.';
+            } catch (error) {
+                output.textContent = (operation === 'snapshot' ? '' : output.textContent + '\n')
+                    + (error.message || '결과 화면을 가져오지 못했습니다.');
+            }
+        } catch (error) {
+            output.textContent = error.message || '실행 요청에 실패했습니다.';
+        } finally {
+            buttons.forEach((control) => { control.disabled = false; });
+            devtools.disabled = headlessTab.disabled = false;
+        }
+    }));
+})();
+</script>
