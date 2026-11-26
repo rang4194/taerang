@@ -123,6 +123,31 @@ class Front extends Base
 		return is_array($v) ? $v : (is_object($v) ? (array)$v : []);
 	}
 
+	/** 구글 계정 연결 표가 없으면 최고관리자 화면에서 한 번 복구를 시도 */
+	protected function _googleTableStatus(bool $is_super_admin): array
+	{
+		$rx_ready = Db::rxReady();
+		$rx_error = '';
+		if (!$rx_ready && $is_super_admin)
+		{
+			try
+			{
+				Job::protectRoot();
+				$rx_error = Db::createTables();
+			}
+			catch (\Throwable $e)
+			{
+				$rx_error = $e->getMessage();
+			}
+			$rx_ready = Db::rxReady();
+			if (!$rx_ready && $rx_error === '')
+			{
+				$rx_error = '표가 생성되지 않았어요.';
+			}
+		}
+		return [$rx_ready, $rx_ready ? '' : $rx_error];
+	}
+
 	/**
 	 * 화면
 	 */
@@ -171,7 +196,8 @@ class Front extends Base
 		}
 		$data = [];
 		$member_srl = (int)$logged_info->member_srl;
-		$gauth = Db::rxReady() ? GAuth::get($member_srl) : null;
+		[$rx_ready, $rx_error] = $this->_googleTableStatus(($logged_info->is_admin ?? '') === 'Y');
+		$gauth = $rx_ready ? GAuth::get($member_srl) : null;
 		$config = Config::get();
 
 		if ($screen === 'list' || $screen === 'upload' || $screen === 'detail')
@@ -264,7 +290,8 @@ class Front extends Base
 		$reason = self::managerReason((int)$this->module_info->module_srl);
 		Context::set('mp_role', $is_admin ? '관리자' : (strncmp($reason, 'group:', 6) === 0 ? substr($reason, 6) : '사용자'));
 		Context::set('mp_logout', getUrl('', 'mid', $this->module_info->mid, 'act', 'dispMemberLogout'));
-		Context::set('mp_tables_ready', Db::rxReady());
+		Context::set('mp_tables_ready', $rx_ready);
+		Context::set('mp_rx_error', $rx_ready ? '' : $rx_error);
 		Context::set('mp_store_error', Store::ready() ? '' : Store::error());
 		Context::set('flash', $_SESSION['moonster_payroll_flash'] ?? null);
 		unset($_SESSION['moonster_payroll_flash']);

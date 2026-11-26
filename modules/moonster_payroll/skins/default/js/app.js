@@ -1770,15 +1770,16 @@
 		if (!st.driver) h += '<div class="mpx-flash is-danger"><p>PHP에 SQLite(pdo_sqlite)가 꺼져 있어요. XAMPP 제어판 › Apache [Config] › php.ini 에서 <b>;extension=pdo_sqlite</b> 앞의 ; 를 지우고 Apache를 다시 켜 주세요.</p></div>';
 		h += '<div class="mpx-kv"><span>상태</span><b class="' + (st.ok ? 'mpx-okt' : 'mpx-red') + '">' + (st.ok ? '● 연결됨' : (st.path ? '● 열 수 없음' : '● 연결 안 됨')) + '</b>';
 		if (st.path) h += '<span>파일 위치</span><b><code>' + esc(st.path) + '</code></b>';
+		if (st.protected_dir) h += '<span>웹 접근 차단</span><b class="' + (st.htaccess ? '' : 'mpx-red') + '">.htaccess ' + (st.htaccess ? '있음' : '없음') + '</b>';
 		if (st.error) h += '<span>문제</span><b class="mpx-red">' + esc(st.error) + '</b>';
 		if (st.ok) {
 			h += '<span>크기</span><b>' + bytes(st.size) + ' · 사업장 ' + num(st.biz) + '곳 · 귀속월 ' + num(st.attrs) + '개 · 사업장×귀속월 ' + num(st.files) + '개</b>';
 			h += '<span>마지막 백업</span><b>' + (st.backup ? esc(st.backup.at) + ' · <code>' + esc(st.backup.path) + '</code>' : '아직 없음') + '</b>';
 		}
 		h += '</div>';
-		h += form('procMoonsterPayrollStore', { op: 'connect' }, '<div class="mpx-field"><label for="mpx-dbp">DB 파일 위치 (이 PC 안의 경로)</label><input id="mpx-dbp" type="text" name="db_path" value="' + esc(st.path || DB_EX) + '" required><span class="mpx-hint">다른 PC에서 받은 DB 파일은 이 PC 폴더에 복사한 뒤 위치를 적고 [연결] · 사이트 폴더(htdocs) 안은 안 돼요 · 한 번에 한 PC에서만 쓰기</span></div><div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">연결</button><button type="submit" class="mpx-btn" name="op" value="create">이 위치에 빈 DB 새로 만들기</button></div>');
+		h += form('procMoonsterPayrollStore', { op: 'connect' }, '<div class="mpx-field"><label for="mpx-dbp">DB 파일 위치 (이 PC 안의 경로)</label><input id="mpx-dbp" type="text" name="db_path" value="' + esc(st.path || st.default_path || DB_EX) + '" required><span class="mpx-hint">다른 PC에서 받은 DB 파일은 이 PC 폴더에 복사한 뒤 위치를 적고 [연결] · 사이트 폴더 안에는 둘 수 없어요(잠근 보호 폴더 files/moonster_payroll_db만 예외) · 한 번에 한 PC에서만 쓰기</span></div><div class="mpx-actions"><button type="submit" class="mpx-btn is-primary">연결</button><button type="submit" class="mpx-btn" name="op" value="create">이 위치에 빈 DB 새로 만들기</button></div>');
 		if (st.ok) {
-			h += '<div class="mpx-actions">' + form('procMoonsterPayrollStore', { op: 'backup' }, '<button type="submit" class="mpx-btn">DB 백업 만들기</button>', 'class="mpx-inline-form"') + form('procMoonsterPayrollStore', { op: 'disconnect' }, '<button type="submit" class="mpx-btn is-danger" data-confirm="DB 파일 연결을 끊을까요? 파일은 지우지 않아요. 다시 연결할 때까지 급여 화면이 처음 설정 화면으로 바뀌어요.">연결 끊기</button>', 'class="mpx-inline-form"') + '</div><p class="mpx-hint">백업은 DB 파일과 같은 폴더의 "백업" 폴더에 시각을 붙여 만들어요</p>';
+			h += '<div class="mpx-actions">' + form('procMoonsterPayrollStore', { op: 'backup' }, '<button type="submit" class="mpx-btn">DB 백업 만들기</button>', 'class="mpx-inline-form"') + form('procMoonsterPayrollStore', { op: 'disconnect' }, '<button type="submit" class="mpx-btn is-danger" data-confirm="DB 파일 연결을 끊을까요? 파일은 지우지 않아요. 다시 연결할 때까지 급여 화면이 처음 설정 화면으로 바뀌어요.">연결 끊기</button>', 'class="mpx-inline-form"') + '</div><p class="mpx-hint">' + (st.protected_dir ? '백업은 보호 폴더 바로 아래에 시각을 붙여 만들어요' : '백업은 DB 파일과 같은 폴더의 "백업" 폴더에 시각을 붙여 만들어요') + '</p>';
 		}
 		h += '</section>';
 		if (st.ok && st.old) {
@@ -1803,10 +1804,11 @@
 		var h = '<section class="mpx-card"><div class="mpx-card-h"><h2>급여 자료 DB 파일을 연결해 주세요</h2></div><p>이 모듈에는 급여 정보가 없어요. 자료는 이 PC의 DB 파일 하나에 담겨요.' + (st.path ? ' <b class="mpx-red">지금 설정된 파일을 열 수 없어요: ' + esc(st.error || st.path) + '</b>' : '') + '</p>';
 		if (!st.driver) h += '<div class="mpx-flash is-danger"><p>PHP에 SQLite(pdo_sqlite)가 꺼져 있어요. XAMPP 제어판 › Apache [Config] › php.ini 에서 <b>;extension=pdo_sqlite</b> 앞의 ; 를 지우고 Apache를 다시 켜 주세요.</p></div>';
 		if (!ADMIN) return h + '<p class="mpx-hint">관리자에게 DB 파일 연결을 부탁해 주세요.</p></section>';
+		var pathHint = st.web_host ? '<span class="mpx-hint">웹 서버에서는 사이트 밖에 폴더를 만들 수 없어 웹에서 열 수 없게 잠근 폴더에 둬요</span>' : '';
 		h += '<div class="mpx-two">';
-		h += '<div class="mpx-box2"><b>새로 만들기 (빈 DB)</b><p class="mpx-hint">처음 쓰는 PC · 사업장·급여 자료가 하나도 없는 상태로 시작</p>' + form('procMoonsterPayrollStore', { op: 'create', from: 'setup' }, '<div class="mpx-field"><label for="mpx-db1">만들 위치</label><input id="mpx-db1" type="text" name="db_path" value="' + esc(st.path || DB_EX) + '" required></div><button type="submit" class="mpx-btn is-primary">빈 DB 만들기</button>') + '</div>';
-		h += '<div class="mpx-box2"><b>받은 DB 파일 연결하기</b><p class="mpx-hint">다른 PC에서 쓰던 DB 파일을 USB 등으로 옮겨 온 경우 · 먼저 이 PC 폴더에 복사</p>' + form('procMoonsterPayrollStore', { op: 'connect', from: 'setup' }, '<div class="mpx-field"><label for="mpx-db2">파일 위치</label><input id="mpx-db2" type="text" name="db_path" value="' + esc(st.path || DB_EX) + '" required></div><button type="submit" class="mpx-btn">연결하기</button>') + '</div>';
-		h += '</div><p class="mpx-hint">사이트 폴더(htdocs) 안에는 둘 수 없어요 · 0.17 이전에 올린 자료는 연결한 뒤 설정 › 저장소에서 옮길 수 있어요</p></section>';
+		h += '<div class="mpx-box2"><b>새로 만들기 (빈 DB)</b><p class="mpx-hint">처음 쓰는 PC · 사업장·급여 자료가 하나도 없는 상태로 시작</p>' + form('procMoonsterPayrollStore', { op: 'create', from: 'setup' }, '<div class="mpx-field"><label for="mpx-db1">만들 위치</label><input id="mpx-db1" type="text" name="db_path" value="' + esc(st.path || st.default_path || DB_EX) + '" required>' + pathHint + '</div><button type="submit" class="mpx-btn is-primary">빈 DB 만들기</button>') + '</div>';
+		h += '<div class="mpx-box2"><b>받은 DB 파일 연결하기</b><p class="mpx-hint">다른 PC에서 쓰던 DB 파일을 USB 등으로 옮겨 온 경우 · 먼저 이 PC 폴더에 복사</p>' + form('procMoonsterPayrollStore', { op: 'connect', from: 'setup' }, '<div class="mpx-field"><label for="mpx-db2">파일 위치</label><input id="mpx-db2" type="text" name="db_path" value="' + esc(st.path || st.default_path || DB_EX) + '" required>' + pathHint + '</div><button type="submit" class="mpx-btn">연결하기</button>') + '</div>';
+		h += '</div><p class="mpx-hint">사이트 폴더 안에는 둘 수 없어요(잠근 보호 폴더 files/moonster_payroll_db만 예외) · 0.17 이전에 올린 자료는 연결한 뒤 설정 › 저장소에서 옮길 수 있어요</p></section>';
 		app.innerHTML = h;
 	}
 

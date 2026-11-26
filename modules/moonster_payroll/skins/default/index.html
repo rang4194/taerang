@@ -89,13 +89,15 @@
 	@if ($mp_store_error)
 	<div class="mpx-flash is-danger" role="alert"><p>{{ $mp_store_error }}. 설정 › 저장소에서 급여 자료 DB 파일을 연결해 주세요.</p></div>
 	@endif
-	@if (!$mp_tables_ready)
+	@if ($mp_rx_error)
+	<div class="mpx-flash is-danger" role="alert"><p>구글 계정 연결 표를 만들지 못했어요(DB 오류: {{ $mp_rx_error }}).</p></div>
+	@elseif (!$mp_tables_ready)
 	<div class="mpx-flash is-danger" role="alert"><p>라이믹스 구글 계정 연결 표가 아직 준비되지 않았어요. 관리자 페이지 › 설치된 모듈에서 이 모듈 [업데이트]를 눌러 주세요.</p></div>
 	@endif
 
 	@if ($flash)
 	<div @class(['mpx-flash', 'is-' . $flash['type']]) role="status">
-		<p>{{ $flash['text'] }}</p>
+		<p style="white-space: pre-line">{{ $flash['text'] }}</p>
 		@if (!empty($flash['details']))
 		<ul>
 			@foreach ($flash['details'] as $d)

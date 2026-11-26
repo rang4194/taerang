@@ -95,9 +95,70 @@ class Store
 		}
 	}
 
-	/**
-	 * 위치 확인: .db 파일만, 웹으로 열리는 사이트 폴더 안은 안 됨 (누가 주소로 받아 갈 수 있음)
-	 */
+	public static function protectedDirectory(): string
+	{
+		return rtrim(\RX_BASEDIR, '/\\') . '/files/moonster_payroll_db';
+	}
+
+	public static function defaultPath(): string
+	{
+		return PHP_OS_FAMILY === 'Windows' ? 'C:\\급여자료\\급여자료.db' : self::protectedDirectory() . '/payroll.db';
+	}
+
+	/** 없는 경로는 가장 가까운 기존 상위 폴더의 실제 경로부터 확인 */
+	private static function pathKey(string $path, bool $resolve = true): string
+	{
+		$path = str_replace('\\', '/', $path);
+		if ($resolve)
+		{
+			$tail = [];
+			$parent = $path;
+			while (($real = realpath($parent)) === false)
+			{
+				$next = dirname($parent);
+				if ($next === $parent)
+				{
+					break;
+				}
+				array_unshift($tail, basename($parent));
+				$parent = $next;
+			}
+			if ($real !== false)
+			{
+				$path = rtrim(str_replace('\\', '/', $real), '/') . '/' . implode('/', $tail);
+			}
+		}
+		$prefix = str_starts_with($path, '//') ? '//' : (str_starts_with($path, '/') ? '/' : '');
+		$parts = [];
+		foreach (explode('/', $path) as $part)
+		{
+			if ($part === '' || $part === '.')
+			{
+				continue;
+			}
+			if ($part === '..' && $parts && end($parts) !== '..' && !str_ends_with(end($parts), ':'))
+			{
+				array_pop($parts);
+			}
+			else
+			{
+				$parts[] = $part;
+			}
+		}
+		$key = $prefix . implode('/', $parts);
+		return PHP_OS_FAMILY === 'Windows' ? strtolower($key) : $key;
+	}
+
+	private static function usesProtectedDirectory(string $path): bool
+	{
+		$dir = dirname(str_replace('\\', '/', $path));
+		$protected = self::protectedDirectory();
+		$expected = rtrim(self::pathKey(\RX_BASEDIR), '/') . '/files/moonster_payroll_db';
+		return self::pathKey($dir, false) === self::pathKey($protected, false)
+			&& self::pathKey($dir) === $expected;
+	}
+
+	/** .db만 허용. 사이트 안에서는 정해진 보호 폴더 바로 아래에만 저장 */
 	public static function checkPath(string $path): string
 	{
 		$path = trim($path);
@@ -105,16 +166,68 @@ class Store
 		{
 			return 'DB 파일 위치를 적어 주세요';
 		}
-		if (!preg_match('/\.db$/i', $path))
+		$unix = str_replace('\\', '/', $path);
+		$withoutDrive = preg_replace('~^[a-z]:/~i', '', $unix);
+		if (!preg_match('/\.db$/iD', $path) || preg_match('~[\x00-\x1f:]~', $withoutDrive))
 		{
-			return '파일 이름은 .db 로 끝나야 해요 (예: C:\\급여자료\\급여자료.db)';
+			return '파일 이름은 .db 로 끝나야 해요 (예: ' . self::defaultPath() . ')';
 		}
-		$norm = strtolower(str_replace('\\', '/', $path));
-		$web = strtolower(str_replace('\\', '/', \RX_BASEDIR));
-		$dir = is_dir(dirname($path)) ? strtolower(str_replace('\\', '/', (string)realpath(dirname($path)))) . '/' : '';
-		if (strpos($norm, $web) === 0 || ($dir !== '' && strpos($dir, rtrim($web, '/') . '/') === 0) || strpos($norm, 'htdocs') !== false || strpos($norm, 'public_html') !== false)
+		$dir = dirname($unix);
+		$actual = self::pathKey($path);
+		if (self::usesProtectedDirectory($path))
 		{
-			return '사이트 폴더(htdocs 등) 안에는 둘 수 없어요. 주소로 내려받힐 수 있어요. 예: C:\\급여자료\\급여자료.db';
+			if (!in_array('..', explode('/', $dir), true) && !is_link($path)
+				&& $actual === self::pathKey($dir) . '/' . self::pathKey(basename($unix), false))
+			{
+				return '';
+			}
+			return '보호 폴더에서는 바로 아래의 .db 파일만 연결할 수 있어요.';
+		}
+		$web = rtrim(self::pathKey(\RX_BASEDIR), '/') . '/';
+		$nominalWeb = rtrim(self::pathKey(\RX_BASEDIR, false), '/') . '/';
+		$actualDir = self::pathKey($dir) . '/';
+		if (str_starts_with($actual, $web) || str_starts_with($actualDir, $web)
+			|| str_starts_with(self::pathKey($path, false), $nominalWeb)
+			|| preg_match('~(?:htdocs|public_html)~i', $unix))
+		{
+			return '사이트 폴더 안에는 둘 수 없어요(잠근 보호 폴더 files/moonster_payroll_db만 예외). 예: ' . self::defaultPath();
+		}
+		return '';
+	}
+
+	private static function mkdirError(string $dir): string
+	{
+		return '폴더를 만들지 못했어요: ' . $dir . "\n웹 서버라면 위치를 " . self::protectedDirectory() . '/payroll.db 로 적어 보세요';
+	}
+
+	private static function prepareProtectedDirectory(string $path): string
+	{
+		if (!self::usesProtectedDirectory($path))
+		{
+			return '';
+		}
+		$dir = self::protectedDirectory();
+		if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir))
+		{
+			return self::mkdirError($dir);
+		}
+		if ($error = self::checkPath($path))
+		{
+			return $error;
+		}
+		$files = [
+			'.htaccess' => "<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n\tOrder allow,deny\n\tDeny from all\n</IfModule>\n",
+			'index.html' => '',
+			'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><security><authorization><clear /><add accessType=\"Deny\" users=\"*\" /></authorization></security></system.webServer></configuration>\n",
+		];
+		foreach ($files as $name => $contents)
+		{
+			$file = $dir . '/' . $name;
+			if (is_link($file) || (file_exists($file) && !is_file($file))
+				|| (@file_get_contents($file) !== $contents && @file_put_contents($file, $contents, LOCK_EX) !== strlen($contents)))
+			{
+				return '보호 폴더의 웹 접근 차단 파일을 준비하지 못했어요: ' . $name;
+			}
 		}
 		return '';
 	}
@@ -134,10 +247,14 @@ class Store
 		{
 			return '그 위치에 이미 파일이 있어요. [받은 DB 파일 연결하기]로 연결하거나 다른 이름을 적어 주세요';
 		}
-		$dir = dirname($path);
-		if (!is_dir($dir) && !@mkdir($dir, 0700, true))
+		if ($err = self::prepareProtectedDirectory($path))
 		{
-			return '폴더를 만들지 못했어요: ' . $dir;
+			return $err;
+		}
+		$dir = dirname($path);
+		if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir))
+		{
+			return self::mkdirError($dir);
 		}
 		try
 		{
@@ -162,6 +279,10 @@ class Store
 	public static function connect(string $path): string
 	{
 		if ($err = self::checkPath($path))
+		{
+			return $err;
+		}
+		if ($err = self::prepareProtectedDirectory($path))
 		{
 			return $err;
 		}
@@ -295,6 +416,11 @@ class Store
 	{
 		$path = self::path();
 		$out = ['path' => $path, 'ok' => false, 'error' => '', 'size' => 0, 'files' => 0, 'biz' => 0, 'attrs' => 0, 'created' => '', 'backup' => null, 'driver' => self::driverReady(), 'old' => self::oldCount()];
+		$out['default_path'] = self::defaultPath();
+		$out['web_host'] = PHP_OS_FAMILY !== 'Windows';
+		$out['protected_dir'] = $path !== '' && self::usesProtectedDirectory($path);
+		$htaccess = self::protectedDirectory() . '/.htaccess';
+		$out['htaccess'] = $out['protected_dir'] && is_file($htaccess) && !is_link($htaccess);
 		$pdo = self::pdo();
 		if (!$pdo)
 		{
@@ -314,7 +440,7 @@ class Store
 	}
 
 	/**
-	 * 백업: 같은 폴더의 "백업" 폴더에 시각 붙인 복사본 (VACUUM INTO = 쓰는 중이어도 안전한 한 장짜리 복사)
+	 * 기본 백업은 "백업" 하위 폴더, 웹 보호 폴더의 백업은 그 폴더 바로 아래에 둠.
 	 */
 	public static function backup(): array
 	{
@@ -324,12 +450,17 @@ class Store
 			throw new \Exception(self::$error ?: 'DB 파일이 연결되지 않았어요');
 		}
 		$path = self::path();
-		$dir = dirname($path) . DIRECTORY_SEPARATOR . '백업';
+		$protected = self::usesProtectedDirectory($path);
+		if ($protected && ($error = self::prepareProtectedDirectory($path)))
+		{
+			throw new \Exception($error);
+		}
+		$dir = $protected ? dirname($path) : dirname($path) . DIRECTORY_SEPARATOR . '백업';
 		if (!is_dir($dir) && !@mkdir($dir, 0700, true))
 		{
 			throw new \Exception('백업 폴더를 만들지 못했어요: ' . $dir);
 		}
-		$to = $dir . DIRECTORY_SEPARATOR . preg_replace('/\.db$/i', '', basename($path)) . '_' . date('Ymd_Hi') . '.db';
+		$to = $dir . DIRECTORY_SEPARATOR . preg_replace('/\.db$/i', '', basename($path)) . ($protected ? '_backup_' : '_') . date('Ymd_Hi') . '.db';
 		if (file_exists($to))
 		{
 			$to = preg_replace('/\.db$/', '_' . date('s') . '.db', $to);

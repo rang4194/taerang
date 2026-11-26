@@ -31,13 +31,15 @@ class Db
 		return RxDB::getInstance()->isTableExists('moonster_payroll_gauth');
 	}
 
-	public static function createTables(): void
+	public static function createTables(): string
 	{
 		$db = RxDB::getInstance();
 		if (!$db->isTableExists('moonster_payroll_gauth'))
 		{
-			$db->createTable(\RX_BASEDIR . 'modules/moonster_payroll/schemas/moonster_payroll_gauth.xml');
+			$result = $db->createTable(\RX_BASEDIR . 'modules/moonster_payroll/schemas/moonster_payroll_gauth.xml');
+			return $result->toBool() ? '' : (string)$result->getMessage();
 		}
+		return '';
 	}
 
 	/**
