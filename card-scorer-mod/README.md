@@ -9,7 +9,7 @@ AIow의 코드나 모델 파일은 들어 있지 않습니다. AIow를 따로 �
 
 ## 설치
 
-1. Steam 창작마당에서 AIow를 구독합니다.
+1. [Steam 창작마당](https://steamcommunity.com/sharedfiles/filedetails/?id=3856723951)에서 AIow를 구독합니다.
 2. `CardScorer.dll`과 `CardScorer.json`을 게임 폴더의 `mods\CardScorer`에 넣고 게임을 켭니다.
 
 이것만 하면 됩니다. 구글 로그인이나 앱스크립트 설정은 필요 없습니다.
@@ -39,7 +39,18 @@ AIow의 코드나 모델 파일은 들어 있지 않습니다. AIow를 따로 �
 AI에게 이 저장소 주소를 주고 "README의 AI 설치 순서대로 설치해줘"라고 하면 됩니다. 아래는 AI가 따라 할 순서입니다.
 
 1. **게임 폴더 찾기**: 사용자가 알려준 위치가 있으면 그곳을 씁니다. 없으면 Steam 설치 폴더의 `steamapps\libraryfolders.vdf`에 적힌 라이브러리마다 `steamapps\common\Slay the Spire 2`가 있는지 확인합니다. 여러 개면 사용자에게 묻습니다.
-2. **AIow 확인**: Steam 창작마당에서 AIow를 구독했는지 사용자에게 확인합니다. 없으면 이 모드는 작동하지 않습니다.
+2. **AIow 찾기**: 구독했는지 사용자에게 묻지 말고, 아래 명령으로 PC에 받아진 파일을 찾습니다. 창작마당 모드는 게임의 `mods` 폴더가 아니라 `steamapps\workshop\content\2868840` 아래에 있으니 `mods`만 보고 없다고 판단하지 않습니다.
+
+   ```powershell
+   $game = ''  # 사용자가 알려준 게임 폴더가 있으면 적기
+   $steam = 'HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' | ForEach-Object { $p = Get-ItemProperty $_ -ErrorAction SilentlyContinue; $p.SteamPath; $p.InstallPath } | Where-Object { $_ }
+   $libs = @($steam) + @($steam | ForEach-Object { Get-Content "$_\steamapps\libraryfolders.vdf" -Encoding UTF8 -ErrorAction SilentlyContinue } | ForEach-Object { if ($_ -match '"path"\s+"([^"]+)"') { $Matches[1].Replace('\\', '\') } })
+   $places = @($libs | ForEach-Object { "$_\steamapps\workshop\content\2868840"; "$_\steamapps\common\Slay the Spire 2\mods" }) + @(if ($game) { "$game\mods" })
+   $places | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Filter AIow.dll } | ForEach-Object { $_.FullName.ToLower() } | Sort-Object -Unique
+   ```
+
+   - 경로가 나오면 AIow가 있는 것입니다. 구독 여부를 묻지 말고 다음으로 넘어갑니다.
+   - 아무것도 안 나와도 멈추지 말고 설치를 끝까지 합니다. 끝난 뒤 "AIow 파일을 찾지 못했으니 [AIow 창작마당](https://steamcommunity.com/sharedfiles/filedetails/?id=3856723951)에서 구독하면 작동합니다"라고 한 번만 알립니다.
 3. **전송 알리기**: 선택 기록이 기본으로 모드 제작자의 시트에 전송된다는 것을 사용자에게 알리고 괜찮은지 묻습니다. 싫다고 하면 위의 "보내기 싫을 때"대로 게임을 켜기 전에 파일을 만듭니다. 자기 시트를 쓰겠다고 하면 "내 시트에 기록하고 싶을 때"를 따르되, 로그인, 권한 승인, 배포, 열쇠 입력은 사용자에게 맡깁니다.
 4. **모드 넣기**: 게임을 끈 상태에서 `<게임 폴더>\mods\CardScorer\`에 `CardScorer.dll`과 `CardScorer.json`을 넣습니다. 두 파일은 [Releases](https://github.com/rang4194/taerang/releases)의 zip에 있고, 없으면 아래 "직접 빌드"로 만듭니다. 게임이 다른 위치에 있으면 `build.ps1`에 `-Game "<게임 폴더>"`를 붙입니다.
 5. **확인**: 게임을 켠 뒤 `%APPDATA%\SlayTheSpire2\logs\godot.log`에 `CardScorer: choice log ready`가 있으면 모드가 켜진 것입니다. 문서 폴더는 `[Environment]::GetFolderPath('MyDocuments')`로 찾습니다. 카드 보상을 하나 고르면 그 안의 `CardScorer\선택기록`에 파일이 생깁니다.
