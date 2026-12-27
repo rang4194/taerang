@@ -1,0 +1,411 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace CardScorer;
+
+// Choice log: while the user (or AIow's AI play) plays, every non-combat choice is written down with the win rate
+// AIow computed for each option and the option that was taken. The values are read from AIow's memory, not the screen.
+// AIow skips the per-option win rates during its AI play, so this turns them on there and lets the AI wait for them briefly.
+public static partial class Entry
+{
+	private const ulong HoldMs = 3000;
+	private const ulong SettleMs = 1500;
+
+	private sealed record Option(string Name, float? Win, float Share, bool Skip, object Handle, CardModel? Card, int Level, object? Enchantment);
+	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place);
+
+	private static bool hooked;
+	private static object? seenSession, seenScreen, seenResult, seenRequest, loggedRequest, heldRequest;
+	private static RunState? seenRun;
+	private static ulong heldSince;
+	private static bool aiActing;
+	private static Choice? acting;
+	private static Choice? picking;
+	private static readonly HashSet<CardModel> picked = new();
+	private static bool pickedByAi;
+	private static ulong pickGoneAt;
+	private static string? unsentSeed;
+	private static ulong nextLogCheck;
+	private static int unsentFloor;
+	private static bool quiet;
+
+	private static void Hook()
+	{
+		if (hooked) return;
+		aiow ??= AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "AIow");
+		if (aiow == null) return;
+		hooked = true;
+		var harmony = new Harmony("CardScorer.ChoiceLog");
+		HarmonyMethod Mine(string name) => new(typeof(Entry).GetMethod(name, Any)!);
+		Type session = AiowType("Sts2AiMod.ModEntry+Session");
+		harmony.Patch(session.GetMethod("RankedPanel", Any)!, postfix: Mine(nameof(AfterPanel)));
+		harmony.Patch(session.GetProperty("CardDropsAllowed", Any)!.GetGetMethod(true)!, postfix: Mine(nameof(AllowDuringAiPlay)));
+		harmony.Patch(session.GetMethod("Execute", Any)!, prefix: Mine(nameof(WaitForValues)));
+		harmony.Patch(AiowType("Sts2AiMod.HandleExec").GetMethod("Execute", Any)!, prefix: Mine(nameof(BeforeAiAction)), finalizer: Mine(nameof(AfterAiAction)));
+		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
+		GD.Print("CardScorer: choice log ready");
+	}
+
+	// A fault in the log must never reach AIow or the game.
+	private static void Safely(Action action)
+	{
+		try { action(); }
+		catch (Exception e) { GD.PushWarning("CardScorer log: " + (e is TargetInvocationException { InnerException: { } inner } ? inner : e)); }
+	}
+
+	private static void AfterPanel(object __instance, object[] __args) => Safely(() =>
+	{
+		if (off) return;
+		// Screen screen, ModelInfo model, RunState state, InferenceResult result
+		if (CombatManager.Instance.IsInProgress) { seenScreen = null; return; }
+		seenSession = __instance;
+		seenScreen = __args[0];
+		seenRun = (RunState)__args[2];
+		seenResult = __args[3];
+		seenRequest = Get(__instance, "requested");
+		object screen = Get(seenScreen!, "Context")!;
+		if (Get(screen, "Screen")!.ToString() != "CardSelect") return;
+		object root = Get(seenScreen!, "Root")!;
+		if (picking != null && !ReferenceEquals(picking.Root, root)) FinishPick();
+		// Once a card is selected AIow ranks what is left, so the values from before the first selection are kept.
+		bool untouched = Get(screen, "SelectedIndices") is not ICollection { Count: > 0 } && picked.Count == 0;
+		if (picking == null || untouched) picking = Snapshot();
+	});
+
+	private static void AllowDuringAiPlay(object __instance, ref bool __result)
+	{
+		if (__result || off) return;
+		bool allow = false;
+		Safely(() => allow = (bool)Get(Get(__instance, "play")!, "Active")!
+			&& (bool)AiowType("Sts2AiMod.ModSettings").GetProperty("EnableHighlight", Any)!.GetValue(null)!
+			&& !(bool)Get(Get(Get(__instance, "whatIf")!, "State")!, "IsActive")!
+			&& !CombatManager.Instance.IsInProgress);
+		__result = allow;
+	}
+
+	// Skipping Execute only postpones the AI's click: AIow asks again on its next poll.
+	private static bool WaitForValues(object __instance)
+	{
+		if (off) return true;
+		bool go = true;
+		Safely(() =>
+		{
+			if (CombatManager.Instance.IsInProgress || !(bool)Get(Get(__instance, "play")!, "Active")!) return;
+			object? request = Get(__instance, "requested");
+			if (request == null) return;
+			if (!ReferenceEquals(request, heldRequest))
+			{
+				heldRequest = request;
+				heldSince = Time.GetTicksMsec();
+			}
+			if (Time.GetTicksMsec() - heldSince > HoldMs) return;
+			object drops = Get(__instance, "drops")!;
+			bool Busy(object owner) => Get(owner, "pending") is Task { IsCompleted: false };
+			go = ReferenceEquals(request, seenRequest) && !Busy(drops) && !Busy(Get(drops, "Map")!);
+		});
+		return go;
+	}
+
+	private static void BeforeAiAction(object[] __args)
+	{
+		aiActing = true;
+		acting = null;
+		Safely(() => acting = Ready(__args[1]) ? Snapshot() : null);
+	}
+
+	private static void AfterAiAction(object[] __args, object? __result)
+	{
+		aiActing = false;
+		Safely(() =>
+		{
+			if (__result?.ToString() == "Executed") Took(acting, __args[1], byAi: true);
+		});
+		acting = null;
+	}
+
+	private static void BeforeClick(NClickableControl __instance, bool ____isPressed)
+	{
+		if (aiActing || !____isPressed || seenScreen == null) return;
+		Safely(() =>
+		{
+			if (Match(__instance) is { } handle && Ready(handle)) Took(Snapshot(), handle, byAi: false);
+		});
+	}
+
+	private static string KindOf(object handle) => Get(handle, "Kind")!.ToString()!;
+
+	private static bool Ready(object handle) =>
+		seenScreen != null && !CombatManager.Instance.IsInProgress && Get(seenSession!, "requested") is { } request && ReferenceEquals(request, seenRequest)
+		&& KindOf(handle) is "PickCardReward" or "CardRewardAlt" or "MapMove" or "EventOption" or "RestOption" or "Buy" or "PickRelic" or "SkipRelic" or "PickBundle" or "SelectCard" or "Leave";
+
+	private static object? Match(NClickableControl clicked)
+	{
+		if (Get(seenSession!, "requested") is not { } request) return null;
+		MethodInfo resolve = seenScreen!.GetType().GetMethod("Resolve", Any)!;
+		object? near = null;
+		foreach (object handle in (IEnumerable)Get(request, "Handles")!)
+		{
+			if (KindOf(handle) is "PlayCard" or "EndTurn" or "UsePotion" or "DiscardPotion") continue;
+			if (resolve.Invoke(seenScreen, new[] { handle }) is not Control control || !GodotObject.IsInstanceValid(control)) continue;
+			if (control == clicked) return handle;
+			if (near == null && (control.IsAncestorOf(clicked) || clicked.IsAncestorOf(control))) near = handle;
+		}
+		return near;
+	}
+
+	private static void Took(Choice? choice, object handle, bool byAi)
+	{
+		if (off) return;
+		if (KindOf(handle) == "SelectCard")
+		{
+			// Deck picks can be changed until confirmed, so they are written once the screen has closed.
+			if (Get(handle, "A") is CardModel card && !picked.Remove(card)) picked.Add(card);
+			pickedByAi = byAi;
+			return;
+		}
+		if (choice == null || picking != null && ReferenceEquals(picking.Root, choice.Root) || ReferenceEquals(seenRequest, loggedRequest)) return;
+		int taken = choice.Options.FindIndex(o => Same(o.Handle, handle));
+		if (taken < 0) taken = choice.Options.FindIndex(o => KindOf(o.Handle) == KindOf(handle) && Equals(Get(o.Handle, "Slot"), Get(handle, "Slot")));
+		if (taken < 0) return;
+		loggedRequest = seenRequest;
+		Write(choice, new HashSet<int> { taken }, byAi);
+	}
+
+	private static bool Same(object a, object b) => KindOf(a) == KindOf(b) && ReferenceEquals(Get(a, "A"), Get(b, "A")) && ReferenceEquals(Get(a, "B"), Get(b, "B"))
+		&& ReferenceEquals(Get(a, "Ref"), Get(b, "Ref")) && Equals(Get(a, "Key"), Get(b, "Key"));
+
+	private static Choice? Snapshot()
+	{
+		if (seenScreen == null || seenRun == null || LocalContext.GetMe(seenRun) is not { } me) return null;
+		object context = Get(seenScreen, "Context")!;
+		object drops = Get(seenSession!, "drops")!;
+		string screen = Get(context, "Screen")!.ToString()!;
+		var handles = ((IEnumerable)Get(Get(seenSession!, "requested")!, "Handles")!).Cast<object>().ToList();
+		var logits = (float[])Get(seenResult!, "PolicyLogits")!;
+		float now = (float)Get(seenResult!, "WinProbCalibrated")!;
+		string mode = "";
+		var options = new List<Option>();
+
+		Option Make(string name, float? win, float share, bool skip, object handle)
+		{
+			var card = Get(handle, "A") as CardModel;
+			return new Option(Clean(name), win, share, skip, handle, card, card?.CurrentUpgradeLevel ?? 0, card?.Enchantment?.Id);
+		}
+
+		if (screen is "CardReward" or "CardSelect" or "Event" or "Shop" && (bool)Get(drops, "Pinned")! && !(bool)Get(drops, "Declined")! && Get(drops, "rows") is IEnumerable ranked)
+		{
+			mode = Get(drops, "mode")!.ToString()!;
+			var names = (string[])Get(drops, "names")!;
+			var wins = (float?[])Get(drops, "wins")!;
+			int i = 0;
+			foreach (object row in ranked)
+			{
+				object first = ((IEnumerable)Get(row, "Handles")!).Cast<object>().First();
+				options.Add(Make(names[i], wins[i], (float)Get(row, "Probability")!, Get(row, "Kind")!.ToString() == "Skip", first));
+				i++;
+			}
+		}
+		if (options.Count == 0)
+		{
+			float[] shares = Softmax(logits);
+			float ShareOf(object handle) => handles.IndexOf(handle) is var at && at < shares.Length ? shares[at] : 0f;
+			if (screen == "Map")
+			{
+				var wins = (Dictionary<object, float>)Get(Get(drops, "Map")!, "wins")!;
+				foreach (var point in handles.Where(h => KindOf(h) == "MapMove" && Get(h, "A") != null).GroupBy(h => Get(h, "A")!, ReferenceEqualityComparer.Instance))
+				{
+					string name = OptionName(point.First(), context, screen) + (point.Key is MapPoint place ? $" ({place.coord.col + 1}번째 칸)" : "");
+					options.Add(Make(name, wins.TryGetValue(point.Key!, out float win) ? win : null, point.Sum(ShareOf), false, point.First()));
+				}
+			}
+			else
+			{
+				foreach (object handle in handles.Where(h => KindOf(h) is not ("UsePotion" or "DiscardPotion" or "TakeReward")))
+					options.Add(Make(OptionName(handle, context, screen), null, ShareOf(handle), false, handle));
+			}
+		}
+		if (options.Count < 2) return null;
+		string kind = screen switch
+		{
+			"CardReward" => "카드 보상",
+			"Map" => "지도",
+			"Shop" => "상점",
+			"Event" => "이벤트",
+			"Rest" => "휴식",
+			"Treasure" => "유물 상자",
+			"CardSelect" => mode switch { "Removal" => "카드 제거", "Transform" => "카드 변화", "Upgrade" => "카드 강화", "Duplicate" => "카드 복제", "Enchant" => "인챈트", _ => "카드 선택" },
+			_ => "기타"
+		};
+		return new Choice(Get(seenScreen, "Root")!, kind, now, options, seenRun.Rng.StringSeed, me.Character.Id.Entry, seenRun.TotalFloor,
+			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun));
+	}
+
+	private static string OptionName(object handle, object context, string screen)
+	{
+		Type text = AiowType("Sts2AiMod.ChoiceText");
+		if (screen == "Rest" && KindOf(handle) == "RestOption") return (string)text.GetMethod("RestName", Any)!.Invoke(null, new object?[] { handle, context, true, null })!;
+		return (string)text.GetMethod("Of", Any)!.Invoke(null, new[] { handle, context, true })!;
+	}
+
+	private static float[] Softmax(float[] logits)
+	{
+		double top = logits.Where(float.IsFinite).DefaultIfEmpty(0f).Max();
+		double[] e = logits.Select(l => float.IsFinite(l) ? Math.Exp(l - top) : 0.0).ToArray();
+		double sum = e.Sum();
+		return e.Select(x => (float)(x / sum)).ToArray();
+	}
+
+	private static void FinishPick()
+	{
+		Choice? choice = picking;
+		var clicked = new HashSet<CardModel>(picked);
+		picking = null;
+		picked.Clear();
+		pickGoneAt = 0;
+		if (choice == null || seenRun == null || LocalContext.GetMe(seenRun) is not { } me) return;
+		var deck = new HashSet<CardModel>(me.Deck.Cards);
+		// What really happened to the deck beats the clicks: a click can be undone in the confirm window.
+		bool Taken(Option o) => o.Card != null && choice.Mode switch
+		{
+			"Removal" or "Transform" => !deck.Contains(o.Card),
+			"Upgrade" => o.Card.CurrentUpgradeLevel > o.Level,
+			"Enchant" => !Equals(o.Card.Enchantment?.Id, o.Enchantment),
+			_ => clicked.Contains(o.Card)
+		};
+		var taken = Enumerable.Range(0, choice.Options.Count).Where(i => Taken(choice.Options[i])).ToHashSet();
+		if (taken.Count == 0) taken = Enumerable.Range(0, choice.Options.Count).Where(i => choice.Options[i].Skip).ToHashSet();
+		if (taken.Count > 0) Write(choice, taken, pickedByAi);
+	}
+
+	private static string LogPath(string seed) => Path.Combine(OutDir, "선택기록", $"choices-{seed}.tsv");
+
+	// The sheet script reads values by these names, so new ones can be added without breaking older scripts.
+	private const string Columns = "no\tfloor\tkind\toption\tbase\twin\tpicked\tshare\tby\thp\tmaxHp\tgold\tdeck\trelics\tid\teffect\tplace";
+
+	// What the option says it does. The event screen has already filled in the numbers.
+	private static string EffectOf(Option o)
+	{
+		try
+		{
+			if (o.Card != null) return Clean(o.Card.GetDescriptionForPile(MegaCrit.Sts2.Core.Entities.Cards.PileType.None));
+			object? item = Get(o.Handle, "A");
+			if (item is MegaCrit.Sts2.Core.Entities.Merchant.MerchantRelicEntry relicEntry) item = relicEntry.Model;
+			if (item is MegaCrit.Sts2.Core.Entities.Merchant.MerchantPotionEntry potionEntry) item = potionEntry.Model;
+			return item switch
+			{
+				MegaCrit.Sts2.Core.Events.EventOption option => Clean(option.Description.GetFormattedText()) is { Length: > 0 } text ? text
+					: option.Relic != null ? Clean(option.Relic.DynamicEventDescription.GetFormattedText()) : "",
+				RelicModel relic => Clean(relic.DynamicDescription.GetFormattedText()),
+				PotionModel potion => Clean(potion.DynamicDescription.GetFormattedText()),
+				_ => ""
+			};
+		}
+		catch (Exception e)
+		{
+			GD.Print("CardScorer: no effect text: " + e.Message);
+			return "";
+		}
+	}
+
+	// The kind of map point the choice was made on, in the words AIow uses for map choices.
+	private static string PlaceName(RunState run) => run.CurrentMapPoint?.PointType switch
+	{
+		MapPointType.Monster => "적",
+		MapPointType.Elite => "엘리트",
+		MapPointType.Boss => "보스",
+		MapPointType.Shop => "상인",
+		MapPointType.RestSite => "휴식",
+		MapPointType.Treasure => "보물",
+		MapPointType.Unknown => "미지",
+		MapPointType.Ancient => "고대의 존재",
+		_ => ""
+	};
+
+	// Logs started by an older version get the new column names, so the values land under the right ones.
+	private static void UpdateColumns(string path)
+	{
+		string[] lines = File.ReadAllLines(path);
+		if (lines.Length < 2 || lines[1] == Columns) return;
+		lines[1] = Columns;
+		File.WriteAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(true));
+	}
+
+	private static void Write(Choice c, HashSet<int> taken, bool byAi)
+	{
+		string path = LogPath(c.Seed);
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		if (!File.Exists(path)) File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+		{
+			["id"] = c.Seed, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension
+		}) + "\n" + Columns + "\n", new UTF8Encoding(true));
+		else UpdateColumns(path);
+		int number = File.ReadLines(path).Skip(2).Select(l => l.Split((char)9)[0]).Distinct().Count() + 1;
+		static string Number(float value) => ((double)value).ToString("0.00000", CultureInfo.InvariantCulture);
+		var lines = c.Options.Select((o, i) => string.Join("\t", number, c.Floor, c.Kind, o.Name, Number(c.Base), o.Win is { } win && float.IsFinite(win) ? Number(win) : "",
+			taken.Contains(i) ? "1" : "", Number(o.Share), byAi ? "AI" : "나", c.Hp, c.MaxHp, c.Gold, c.Deck, c.Relics,
+			o.Card?.Id.Entry ?? "", EffectOf(o), c.Place));
+		File.AppendAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
+		unsentSeed = c.Seed;
+		unsentFloor = c.Floor;
+	}
+
+	// Line 3 of sheet-link.txt replaces the PC name.
+	private static string SenderName()
+	{
+		string path = Path.Combine(OutDir, "sheet-link.txt");
+		string? own = File.Exists(path) ? File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l.Length > 0).ElementAtOrDefault(2) : null;
+		return Clean(own ?? System.Environment.MachineName);
+	}
+
+	private static void LogTick()
+	{
+		Hook();
+		if (off) return;
+		ulong time = Time.GetTicksMsec();
+		if (time < nextLogCheck) return;
+		nextLogCheck = time + 250;
+		if (picking != null)
+		{
+			bool open = picking.Root is Node node && GodotObject.IsInstanceValid(node) && node.IsInsideTree() && (node is not CanvasItem item || item.IsVisibleInTree());
+			if (open) pickGoneAt = 0;
+			else if (pickGoneAt == 0) pickGoneAt = time;
+			else if (time - pickGoneAt > SettleMs) Safely(FinishPick);
+		}
+		if (unsentSeed == null || sending != null || control != null) return;
+		// Each finished floor is sent without a message, so a crash loses little. The same run always fills the same tab.
+		bool running = RunManager.Instance is { IsInProgress: true };
+		if (!running || seenRun != null && seenRun.TotalFloor > unsentFloor && picking == null) SendLog(silent: running);
+	}
+
+	private static void SendLog(bool silent = false)
+	{
+		string? seed = unsentSeed ?? seenRun?.Rng.StringSeed;
+		unsentSeed = null;
+		if (seed == null || !File.Exists(LogPath(seed))) { Say("아직 기록된 선택이 없어요.", 6); return; }
+		if (Link() is not { } link) { Say("선택 기록을 저장했어요. sheet-link.txt가 있으면 시트로도 보내요.", 8); return; }
+		string text = $"LOG\t{link.Key}\n" + File.ReadAllText(LogPath(seed)).Trim();
+		quiet = silent;
+		if (!silent) Say("선택 기록을 시트로 보내는 중...", 0);
+		sending = Task.Run(async () =>
+		{
+			try { return "선택 기록: " + await Post(link.Url, text).ConfigureAwait(false); }
+			catch (InvalidOperationException e) when (e.Message.Contains("열쇠")) { throw new InvalidOperationException("앱스크립트를 새 코드로 다시 배포해 주세요. 기록은 PC에 남아 있어요."); }
+		});
+	}
+}

@@ -1,0 +1,3 @@
+https://script.google.com/macros/s/여기에-배포-주소/exec
+여기에-열쇠-값
+(선택) 탭 이름에 쓸 PC 이름. 필요 없으면 이 줄을 지우세요
