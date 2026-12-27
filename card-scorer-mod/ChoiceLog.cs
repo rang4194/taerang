@@ -55,7 +55,12 @@ public static partial class Entry
 		HarmonyMethod Mine(string name) => new(typeof(Entry).GetMethod(name, Any)!);
 		Type session = AiowType("Sts2AiMod.ModEntry+Session");
 		harmony.Patch(session.GetMethod("RankedPanel", Any)!, postfix: Mine(nameof(AfterPanel)));
-		harmony.Patch(session.GetProperty("CardDropsAllowed", Any)!.GetGetMethod(true)!, postfix: Mine(nameof(AllowDuringAiPlay)));
+		harmony.Patch(session.GetProperty("CardDropsAllowed", Any)!.GetGetMethod(true)!, postfix: Mine(nameof(AllowValues)));
+		harmony.Patch(session.GetProperty("MapBadgesAllowed", Any)!.GetGetMethod(true)!, postfix: Mine(nameof(AllowMapValues)));
+		harmony.Patch(session.GetMethod("MapHints", Any)!, prefix: Mine(nameof(BeforeMapHints)), finalizer: Mine(nameof(AfterMapHints)));
+		harmony.Patch(session.GetMethod("Idle", Any)!, postfix: Mine(nameof(StayAwake)));
+		Type overlay = AiowType("Sts2AiMod.HighlightOverlay");
+		foreach (string show in new[] { "ShowDrops", "UpdateDrops", "ShowMapBadges" }) harmony.Patch(overlay.GetMethod(show, Any)!, prefix: Mine(nameof(OnlyWithHints)));
 		harmony.Patch(session.GetMethod("Execute", Any)!, prefix: Mine(nameof(WaitForValues)));
 		harmony.Patch(AiowType("Sts2AiMod.HandleExec").GetMethod("Execute", Any)!, prefix: Mine(nameof(BeforeAiAction)), finalizer: Mine(nameof(AfterAiAction)));
 		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
@@ -88,15 +93,47 @@ public static partial class Entry
 		if (picking == null || untouched) picking = Snapshot();
 	});
 
-	private static void AllowDuringAiPlay(object __instance, ref bool __result)
+	private static bool inMapHints;
+
+	private static bool HintsOn() => (bool)AiowType("Sts2AiMod.ModSettings").GetProperty("EnableHighlight", Any)!.GetValue(null)!;
+
+	private static bool WhatIfOpen(object session) => (bool)Get(Get(Get(session, "whatIf")!, "State")!, "IsActive")!;
+
+	// AIow computes the win rate of each option only while its hints are shown and its AI play is off. The log needs them always.
+	private static void AllowValues(object __instance, ref bool __result)
 	{
 		if (__result || off) return;
 		bool allow = false;
-		Safely(() => allow = (bool)Get(Get(__instance, "play")!, "Active")!
-			&& (bool)AiowType("Sts2AiMod.ModSettings").GetProperty("EnableHighlight", Any)!.GetValue(null)!
-			&& !(bool)Get(Get(Get(__instance, "whatIf")!, "State")!, "IsActive")!
-			&& !CombatManager.Instance.IsInProgress);
+		Safely(() => allow = !CombatManager.Instance.IsInProgress && !WhatIfOpen(__instance)
+			&& ((bool)Get(Get(__instance, "play")!, "Active")! || !(bool)Get(Get(__instance, "auto")!, "AiWanted")!));
 		__result = allow;
+	}
+
+	private static void BeforeMapHints() => inMapHints = true;
+
+	private static void AfterMapHints() => inMapHints = false;
+
+	// Only while the map values are computed: everywhere else the user's own hint setting stands.
+	private static void AllowMapValues(object __instance, ref bool __result)
+	{
+		if (__result || off || !inMapHints) return;
+		bool allow = false;
+		Safely(() => allow = !WhatIfOpen(__instance));
+		__result = allow;
+	}
+
+	// With both hints and win rate switched off AIow stops reading the run. Outside combat the log keeps it going.
+	private static void StayAwake(ref bool __result)
+	{
+		if (__result && !off && !CombatManager.Instance.IsInProgress) __result = false;
+	}
+
+	// The values stay off the screen when the user has switched the hints off.
+	private static bool OnlyWithHints()
+	{
+		bool show = true;
+		Safely(() => show = HintsOn());
+		return show;
 	}
 
 	// Skipping Execute only postpones the AI's click: AIow asks again on its next poll.
