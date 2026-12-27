@@ -1,0 +1,4 @@
+dist/
+sheet-link.txt
+*.tsv
+*-context.txt
