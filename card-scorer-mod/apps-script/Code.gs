@@ -43,7 +43,8 @@ const HEADER_ROW = 2;
 const KEY = '여기에-열쇠-값';
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('슬더스2').addItem('구분 다시 채우기', 'fillKinds').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addToUi();
+  SpreadsheetApp.getUi().createMenu('슬더스2').addItem('구분 다시 채우기', 'fillKinds').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addItem('기록 이름 바꾸기', 'renameSender')
+    .addItem('기록 전체 초기화', 'resetRuns').addToUi();
   rebuildLogs(false);
 }
 
@@ -157,7 +158,7 @@ function checkShared(lines) {
   const texts = ['kind', 'option', 'by', 'id', 'effect', 'place'];
   const rows = lines.slice(2).map(line => line.split('\t').slice(0, names.length).map((value, i) => {
     if (texts.includes(names[i])) return clean(value, 300);
-    if (value === '' && !['no', 'floor', 'base'].includes(names[i])) return '';
+    if (value === '' && !['no', 'floor'].includes(names[i])) return '';
     if (!/^-?\d{1,6}(\.\d{1,6})?$/.test(value)) throw new Error('숫자가 아닌 값이 있습니다.');
     return value;
   }).join('\t'));
@@ -165,6 +166,7 @@ function checkShared(lines) {
   const known = new Set(raw ? raw.getDataRange().getValues().map(row => String(row[0])).filter(old => old.startsWith('공유:')) : []);
   if (!known.has(id) && known.size >= SHARE_LIMIT) throw new Error('공유 기록이 가득 찼습니다.');
   const info = { id, pc, character: clean(run.character, 30), time: clean(run.time, 20), ascension: Number(run.ascension) || 0 };
+  if (['승리', '패배', '중단'].includes(run.result)) Object.assign(info, { result: run.result, endFloor: Number(run.endFloor) || 0, endTime: clean(run.endTime, 20) });
   return [JSON.stringify(info), names.join('\t'), ...rows];
 }
 
@@ -360,9 +362,13 @@ function drawLog(book, lines) {
   const run = JSON.parse(lines[0]);
   const names = lines[1].split('\t');
   const items = lines.slice(2).map(line => Object.fromEntries(line.split('\t').map((value, i) => [names[i], value])));
+  // 끝난 층도 챕터와 번째로 바꾸려고 잠깐 넣었다 뺍니다.
+  const end = run.result ? { no: '', floor: run.endFloor, kind: '', option: '', place: '' } : null;
+  if (end) items.push(end);
   markChapters(items);
+  if (end) items.pop();
 
-  const wanted = LOG_TAB_NAME.replace('{PC}', run.pc).replace('{캐릭터}', run.character).replace('{시간}', run.time).replace('{승천}', run.ascension)
+  const wanted = LOG_TAB_NAME.replace('{PC}', shownName(run.pc)).replace('{캐릭터}', run.character).replace('{시간}', run.time).replace('{승천}', run.ascension)
     .replace(/[\[\]*?:\/\\]/g, ' ').slice(0, 90);
   let sheet = book.getSheets().find(tab => (logNote(tab) || {}).id === run.id);
   if (!sheet) {
@@ -436,16 +442,18 @@ function drawLog(book, lines) {
   });
   sheet.getRange(1, 1, rows.length + 1, width).setValues([shown, ...rows]);
   let second = 0;
+  let last = 1; // 오른쪽 표에서 다음에 쓸 줄
 
   if (LOG_CHAPTER_SUMMARY) {
     const chapters = [...new Set(items.map(item => item.chapter))].map(chapter => {
       const here = items.filter(item => item.chapter === chapter);
       const mine = here.filter(item => item.picked === '1');
       const lost = mine.filter(item => item.win !== '').map(item => item.win - best[item.no]);
-      return [chapter, new Set(mine.map(item => item.no)).size, Number(here[0].base), lost.length ? lost.reduce((a, b) => a + b, 0) : ''];
+      return [chapter, new Set(mine.map(item => item.no)).size, number((here.find(item => item.base !== '') || {}).base), lost.length ? lost.reduce((a, b) => a + b, 0) : ''];
     });
     sheet.getRange(2, width + 4, chapters.length, 2).setNumberFormat('0.00%');
     sheet.getRange(1, width + 2, chapters.length + 1, 4).setValues([['챕터', '선택 횟수', '시작 승률', '최선과 차이 합계'], ...chapters]);
+    last = chapters.length + 4;
     const kinds = [...new Set(items.map(item => item.kind))].map(kind => {
       const mine = items.filter(item => item.kind === kind && item.picked === '1');
       const lost = mine.filter(item => item.win !== '').map(item => item.win - best[item.no]);
@@ -455,13 +463,20 @@ function drawLog(book, lines) {
       second = chapters.length + 4;
       sheet.getRange(second + 1, width + 5, kinds.length, 1).setNumberFormat('0.00%');
       sheet.getRange(second, width + 2, kinds.length + 1, 4).setValues([['유형', '선택 횟수', '최선 아님', '최선과 차이 합계'], ...kinds]);
+      last = second + kinds.length + 3;
     }
+  }
+  // 판이 끝나면 결과를 적어 마감합니다.
+  if (end) {
+    sheet.getRange(last + 1, width + 5).setNumberFormat('@');
+    sheet.getRange(last, width + 2, 2, 4).setValues([['결과', '끝난 챕터', '끝난 번째', '끝난 시간'], [run.result, end.chapter, end.room, run.endTime]]);
   }
   const changed = (logNote(sheet) || {}).look !== logLook();
   sheet.getRange(1, 1, 1, 2).setNotes([['', `선택기록\n${run.id}\n${logLook()}`]]);
   sheet.setFrozenRows(1);
   tidyLook(sheet, height, width + 5);
   if (second) sheet.getRange(second, width + 2, 1, 4).setFontWeight('bold');
+  if (end) sheet.getRange(last, width + 2, 2, 4).setFontWeight('bold');
   try {
     if (changed) foldColumns(sheet, shown);
   } catch (e) {

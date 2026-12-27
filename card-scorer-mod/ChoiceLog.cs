@@ -433,7 +433,7 @@ public static partial class Entry
 		ulong time = Time.GetTicksMsec();
 		if (time < nextLogCheck) return;
 		nextLogCheck = time + 250;
-		if (!toldShared && Shared && control == null && RunManager.Instance is { IsInProgress: true })
+		if (!toldShared && Shared && RunManager.Instance is { IsInProgress: true })
 		{
 			toldShared = true;
 			Say("선택 기록이 모드 제작자의 시트로 전송돼요. (끄기: Ctrl+Alt+F8)", 12);
@@ -445,16 +445,23 @@ public static partial class Entry
 			else if (pickGoneAt == 0) pickGoneAt = time;
 			else if (time - pickGoneAt > SettleMs) Safely(FinishPick);
 		}
-		if (unsentSeed == null || sending != null || control != null) return;
+		Safely(() => CheckResults(time));
+		if (sending != null) return;
+		if (ended.TryDequeue(out string? over))
+		{
+			SendLog(silent: RunManager.Instance is { IsInProgress: true }, over);
+			return;
+		}
+		if (unsentSeed == null) return;
 		// Each finished floor is sent without a message, so a crash loses little. The same run always fills the same tab.
 		bool running = RunManager.Instance is { IsInProgress: true };
 		if (!running || seenRun != null && seenRun.TotalFloor > unsentFloor && picking == null) SendLog(silent: running);
 	}
 
-	private static void SendLog(bool silent = false)
+	private static void SendLog(bool silent = false, string? over = null)
 	{
-		string? seed = unsentSeed ?? seenRun?.Rng.StringSeed;
-		unsentSeed = null;
+		string? seed = over ?? unsentSeed ?? seenRun?.Rng.StringSeed;
+		if (unsentSeed == seed) unsentSeed = null;
 		if (seed == null || !File.Exists(LogPath(seed))) { Say("아직 기록된 선택이 없어요.", 6); return; }
 		(string Url, string Key)? own = Link();
 		if (own == null && !Shared) { Say("선택 기록을 저장했어요. sheet-link.txt의 주소와 열쇠를 확인해 주세요.", 8); return; }
