@@ -30,6 +30,10 @@ const LOG_COLUMNS = [
 ];
 // 오른쪽에 챕터별 합계를 붙일지 (true / false)
 const LOG_CHAPTER_SUMMARY = true;
+// 열쇠 없이 보낸 선택 기록도 내 시트에 받을지. 받아도 남이 내 기록이나 다른 탭을 고칠 수는 없습니다. (true / false)
+const SHARE_LOG = false;
+// 열쇠 없이 받는 판의 최대 개수
+const SHARE_LIMIT = 100;
 /* ──────────────────────────────────────────── */
 const RAW_SHEET = '_선택기록 원본';
 const CARD_SHEET = '시트1';
@@ -113,6 +117,12 @@ function doPost(e) {
   try {
     const lines = e.postData.contents.split('\n').filter(String);
     const first = lines.shift();
+    if (first === 'SHARE') {
+      if (!SHARE_LOG) return ContentService.createTextOutput('ERR 이 시트는 공유 기록을 받지 않습니다');
+      const shared = checkShared(lines);
+      lock.waitLock(20000);
+      return ContentService.createTextOutput('OK ' + saveLog(shared));
+    }
     if (KEY === '여기에-열쇠-값') return ContentService.createTextOutput('ERR 앱스크립트의 KEY를 먼저 바꿔 주세요');
     const [mode, key, run] = first.split('\t');
     if (mode === 'DECK' && key === KEY) {
@@ -133,6 +143,29 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** 열쇠 없이 온 기록은 모양을 확인하고, 함수로 실행될 수 있는 글자를 지우고, 내 기록과 겹치지 않는 판 번호를 붙입니다. */
+function checkShared(lines) {
+  if (lines.length < 3 || lines.length > 3000) throw new Error('기록의 길이가 맞지 않습니다.');
+  const clean = (text, size) => String(text === undefined ? '' : text).replace(/[\u0000-\u001f]/g, ' ').replace(/^[\s=+\-@']+/, '').slice(0, size);
+  const run = JSON.parse(lines[0]);
+  const pc = clean(run.pc, 30);
+  const id = `공유:${pc}:${clean(run.id, 30)}`;
+  const names = lines[1].split('\t');
+  for (const name of ['no', 'floor', 'kind', 'option', 'base', 'win', 'picked']) if (!names.includes(name)) throw new Error(`기록에 ${name} 값이 없습니다.`);
+  const texts = ['kind', 'option', 'by', 'id', 'effect', 'place'];
+  const rows = lines.slice(2).map(line => line.split('\t').slice(0, names.length).map((value, i) => {
+    if (texts.includes(names[i])) return clean(value, 300);
+    if (value === '' && !['no', 'floor', 'base'].includes(names[i])) return '';
+    if (!/^-?\d{1,6}(\.\d{1,6})?$/.test(value)) throw new Error('숫자가 아닌 값이 있습니다.');
+    return value;
+  }).join('\t'));
+  const raw = SpreadsheetApp.getActive().getSheetByName(RAW_SHEET);
+  const known = new Set(raw ? raw.getDataRange().getValues().map(row => String(row[0])).filter(old => old.startsWith('공유:')) : []);
+  if (!known.has(id) && known.size >= SHARE_LIMIT) throw new Error('공유 기록이 가득 찼습니다.');
+  const info = { id, pc, character: clean(run.character, 30), time: clean(run.time, 20), ascension: Number(run.ascension) || 0 };
+  return [JSON.stringify(info), names.join('\t'), ...rows];
 }
 
 /** 같은 캐릭터+카드 줄은 고치고, 없는 카드는 아래에 추가합니다. 다른 줄과 다른 열은 그대로 둡니다. */
