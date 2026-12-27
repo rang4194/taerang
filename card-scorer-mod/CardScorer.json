@@ -2,7 +2,7 @@
   "id": "CardScorer",
   "name": "Card Scorer (AIow What-If)",
   "author": "local",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Logs the win rate of every choice AIow evaluates and sends it to your own Google Sheet. F8: scores every card of the current character.",
   "has_dll": true,
   "has_pck": false,

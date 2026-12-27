@@ -365,9 +365,25 @@ public static partial class Entry
 		unsentFloor = c.Floor;
 	}
 
-	// Line 3 of sheet-link.txt replaces the PC name.
+	// Without a sheet-link.txt the log goes to the author's sheet. That sheet takes choice logs only, so no key is needed.
+	private const string SharedUrl = "https://script.google.com/macros/s/AKfycbxkWzri9j_6LCg7VkFjznLwOwPxCLHIuMw7n97zDyxqRr8FP5YtosxxlHYor7BobNGd/exec";
+	private static bool toldShared;
+
+	private static bool Shared => !File.Exists(Path.Combine(OutDir, "sheet-link.txt"));
+
+	// Line 3 of sheet-link.txt replaces the PC name. The shared sheet never gets the PC name, only the made-up one in 이름.txt.
 	private static string SenderName()
 	{
+		if (Shared)
+		{
+			string file = Path.Combine(OutDir, "이름.txt");
+			string? guest = File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) : null;
+			if (guest != null) return Clean(guest);
+			guest = "손님-" + Random.Shared.Next(100000, 1000000).ToString(CultureInfo.InvariantCulture);
+			Directory.CreateDirectory(OutDir);
+			File.WriteAllText(file, guest, new UTF8Encoding(true));
+			return guest;
+		}
 		string path = Path.Combine(OutDir, "sheet-link.txt");
 		string? own = File.Exists(path) ? File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l.Length > 0).ElementAtOrDefault(2) : null;
 		return Clean(own ?? System.Environment.MachineName);
@@ -380,6 +396,11 @@ public static partial class Entry
 		ulong time = Time.GetTicksMsec();
 		if (time < nextLogCheck) return;
 		nextLogCheck = time + 250;
+		if (!toldShared && Shared && control == null && RunManager.Instance is { IsInProgress: true })
+		{
+			toldShared = true;
+			Say("선택 기록이 모드 제작자의 시트로 전송돼요. (끄기: Ctrl+Alt+F8)", 12);
+		}
 		if (picking != null)
 		{
 			bool open = picking.Root is Node node && GodotObject.IsInstanceValid(node) && node.IsInsideTree() && (node is not CanvasItem item || item.IsVisibleInTree());
@@ -398,13 +419,15 @@ public static partial class Entry
 		string? seed = unsentSeed ?? seenRun?.Rng.StringSeed;
 		unsentSeed = null;
 		if (seed == null || !File.Exists(LogPath(seed))) { Say("아직 기록된 선택이 없어요.", 6); return; }
-		if (Link() is not { } link) { Say("선택 기록을 저장했어요. sheet-link.txt가 있으면 시트로도 보내요.", 8); return; }
-		string text = $"LOG\t{link.Key}\n" + File.ReadAllText(LogPath(seed)).Trim();
+		(string Url, string Key)? own = Link();
+		if (own == null && !Shared) { Say("선택 기록을 저장했어요. sheet-link.txt의 주소와 열쇠를 확인해 주세요.", 8); return; }
+		string url = own?.Url ?? SharedUrl;
+		string text = (own is { } link ? $"LOG\t{link.Key}\n" : "SHARE\n") + File.ReadAllText(LogPath(seed)).Trim();
 		quiet = silent;
 		if (!silent) Say("선택 기록을 시트로 보내는 중...", 0);
 		sending = Task.Run(async () =>
 		{
-			try { return "선택 기록: " + await Post(link.Url, text).ConfigureAwait(false); }
+			try { return "선택 기록: " + await Post(url, text).ConfigureAwait(false); }
 			catch (InvalidOperationException e) when (e.Message.Contains("열쇠")) { throw new InvalidOperationException("앱스크립트를 새 코드로 다시 배포해 주세요. 기록은 PC에 남아 있어요."); }
 		});
 	}
