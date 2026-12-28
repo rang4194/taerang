@@ -10,7 +10,7 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace CardScorer;
 
-// Auto run (Ctrl+Shift+F9, off at start): when a run that AIow's AI was playing ends, the result screen is clicked through,
+// Auto run (Ctrl+Shift+F3, off at start): when a run that AIow's AI was playing ends, the result screen is clicked through,
 // a new standard run with the same character and ascension is started, and the AI play is switched on again.
 // It presses the game's own buttons, one a second. A run the user was playing, or an AI switched off by hand, is left alone.
 public static partial class Entry
@@ -37,7 +37,7 @@ public static partial class Entry
 	{
 		autoRun = !autoRun;
 		restarting = wakeAi = false;
-		Say(autoRun ? "자동 다음 판 켜짐: AI가 하던 판이 끝나면 새 판을 시작해요." : "자동 다음 판 꺼짐 (Ctrl+Shift+F9: 켜기)", 6);
+		Say(autoRun ? "자동 다음 판 켜짐: AI가 하던 판이 끝나면 새 판을 시작해요." : "자동 다음 판 꺼짐 (Ctrl+Shift+F3: 켜기)", 6);
 	}
 
 	private static bool AiWanted => liveSession != null && !(bool)Get(liveSession, "disposed")! && (bool)Get(Get(liveSession, "auto")!, "AiWanted")!;

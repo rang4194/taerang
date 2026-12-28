@@ -14,7 +14,7 @@ namespace CardScorer;
 // Writes down the win rate AIow computed for every choice of a run and sends it to a Google Sheet (ChoiceLog.cs).
 // Shift+Alt+F8: sends the choice log of the current run now. It is also sent by itself after each floor and when the run ends.
 // Ctrl+Shift+F8: turns the separate log of the AI's own choices off or on again (AiLog.cs).
-// Ctrl+Shift+F9: starts the next run by itself when a run played by the AI ends, off or on (AutoRun.cs).
+// Ctrl+Shift+F3: starts the next run by itself when a run played by the AI ends, off or on (AutoRun.cs).
 // Ctrl+Alt+F8: turns the whole mod off or on again. It starts on every time the game starts.
 // It only reads AIow's values. It never clicks a choice; only the auto run presses menu buttons, between runs.
 [ModInitializer("Initialize")]
@@ -59,7 +59,7 @@ public static partial class Entry
 				else if (!off && sending == null && Input.IsKeyPressed(Key.Shift)) SendNow();
 			}
 			else if (pressed && !off && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift)) ToggleAiLog();
-			bool autoDown = Input.IsKeyPressed(Key.F9) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift);
+			bool autoDown = Input.IsKeyPressed(Key.F3) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift);
 			if (autoDown && !autoKeyWasDown && !off) ToggleAutoRun();
 			autoKeyWasDown = autoDown;
 			if (sending is { IsCompleted: true } done)
