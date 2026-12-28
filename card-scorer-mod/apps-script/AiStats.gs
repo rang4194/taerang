@@ -46,14 +46,12 @@ function readAiRows(sheet) {
 function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
-    // 카드 보상에서는 강화된 카드(+)를 같은 카드로 셉니다.
-    const plain = text => kind === '카드 보상' ? text.replace(/\+\d*$/, '') : text;
     for (const { cells } of choices.filter(choice => choice.kind === kind)) {
       const act = Number(String(cells['위치']).split('-')[0]);
       const offered = String(cells['선택지']).split(' / ').map(text => text.replace(/ -?\d+\.\d%$/, ''));
       const text = String(cells['고른 것']);
-      const picked = new Set((offered.includes(text) ? [text] : text.split(', ')).map(plain));
-      for (const option of new Set(offered.map(plain))) {
+      const picked = new Set((offered.includes(text) ? [text] : text.split(', ')));
+      for (const option of new Set(offered)) {
         if (!all.has(option)) all.set(option, { option, shown: {}, taken: {}, gains: [], runs: new Map() });
         const item = all.get(option);
         item.shown[act] = (item.shown[act] || 0) + 1;
