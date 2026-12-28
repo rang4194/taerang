@@ -2,7 +2,7 @@
   "id": "CardScorer",
   "name": "Card Scorer (AIow What-If)",
   "author": "local",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Logs the win rate of every choice AIow evaluates and sends it to a Google Sheet.",
   "has_dll": true,
   "has_pck": false,

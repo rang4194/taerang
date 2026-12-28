@@ -13,8 +13,10 @@ namespace CardScorer;
 
 // Writes down the win rate AIow computed for every choice of a run and sends it to a Google Sheet (ChoiceLog.cs).
 // Shift+Alt+F8: sends the choice log of the current run now. It is also sent by itself after each floor and when the run ends.
+// Ctrl+Shift+F8: turns the separate log of the AI's own choices off or on again (AiLog.cs).
+// Ctrl+Shift+F9: starts the next run by itself when a run played by the AI ends, off or on (AutoRun.cs).
 // Ctrl+Alt+F8: turns the whole mod off or on again. It starts on every time the game starts.
-// It only reads AIow's values. It never clicks a choice or changes the real run.
+// It only reads AIow's values. It never clicks a choice; only the auto run presses menu buttons, between runs.
 [ModInitializer("Initialize")]
 public static partial class Entry
 {
@@ -24,7 +26,7 @@ public static partial class Entry
 
 	private static Assembly? aiow;
 	private static ulong hideAt;
-	private static bool keyWasDown;
+	private static bool keyWasDown, autoKeyWasDown;
 	private static bool off;
 	private static Task<string>? sending;
 	private static CanvasLayer? layer;
@@ -54,11 +56,16 @@ public static partial class Entry
 			if (pressed && Input.IsKeyPressed(Key.Alt))
 			{
 				if (Input.IsKeyPressed(Key.Ctrl)) Toggle();
-				else if (!off && sending == null && Input.IsKeyPressed(Key.Shift)) SendLog();
+				else if (!off && sending == null && Input.IsKeyPressed(Key.Shift)) SendNow();
 			}
+			else if (pressed && !off && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift)) ToggleAiLog();
+			bool autoDown = Input.IsKeyPressed(Key.F9) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift);
+			if (autoDown && !autoKeyWasDown && !off) ToggleAutoRun();
+			autoKeyWasDown = autoDown;
 			if (sending is { IsCompleted: true } done)
 			{
 				sending = null;
+				BatchAnswered(done.IsCompletedSuccessfully);
 				if (!done.IsCompletedSuccessfully) Say("시트 전송 실패: " + done.Exception!.GetBaseException().Message, 15);
 				else if (!quiet) Say(done.Result, 15);
 				quiet = false;

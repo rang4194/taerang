@@ -33,7 +33,7 @@ const LOG_CHAPTER_SUMMARY = true;
 // 열쇠 없이 보낸 선택 기록도 내 시트에 받을지. 받아도 남이 내 기록이나 다른 탭을 고칠 수는 없습니다. (true / false)
 const SHARE_LOG = false;
 // 열쇠 없이 받는 판의 최대 개수
-const SHARE_LIMIT = 100;
+const SHARE_LIMIT = 1000;
 /* ──────────────────────────────────────────── */
 const RAW_SHEET = '_선택기록 원본';
 const CARD_SHEET = '시트1';
@@ -45,6 +45,7 @@ const KEY = '여기에-열쇠-값';
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('슬더스2').addItem('구분 다시 채우기', 'fillKinds').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addItem('기록 이름 바꾸기', 'renameSender')
     .addItem('기록 전체 초기화', 'resetRuns').addToUi();
+  restoreAiTabs();
   rebuildLogs(false);
 }
 
@@ -120,9 +121,8 @@ function doPost(e) {
     const first = lines.shift();
     if (first === 'SHARE') {
       if (!SHARE_LOG) return ContentService.createTextOutput('ERR 이 시트는 공유 기록을 받지 않습니다');
-      const shared = checkShared(lines);
       lock.waitLock(20000);
-      return ContentService.createTextOutput('OK ' + saveLog(shared));
+      return ContentService.createTextOutput('OK ' + saveRuns(lines, true));
     }
     if (KEY === '여기에-열쇠-값') return ContentService.createTextOutput('ERR 앱스크립트의 KEY를 먼저 바꿔 주세요');
     const [mode, key, run] = first.split('\t');
@@ -132,7 +132,7 @@ function doPost(e) {
     }
     if (mode === 'LOG' && key === KEY) {
       lock.waitLock(20000);
-      return ContentService.createTextOutput('OK ' + saveLog(lines));
+      return ContentService.createTextOutput('OK ' + saveRuns(lines, false));
     }
     if (first !== KEY) return ContentService.createTextOutput('ERR 열쇠 값이 다릅니다');
     lock.waitLock(20000);
@@ -164,8 +164,9 @@ function checkShared(lines) {
   }).join('\t'));
   const raw = SpreadsheetApp.getActive().getSheetByName(RAW_SHEET);
   const known = new Set(raw ? raw.getDataRange().getValues().map(row => String(row[0])).filter(old => old.startsWith('공유:')) : []);
-  if (!known.has(id) && known.size >= SHARE_LIMIT) throw new Error('공유 기록이 가득 찼습니다.');
+  if (run.ai !== true && !known.has(id) && known.size >= SHARE_LIMIT) throw new Error('공유 기록이 가득 찼습니다.');
   const info = { id, pc, character: clean(run.character, 30), time: clean(run.time, 20), ascension: Number(run.ascension) || 0 };
+  if (run.ai === true) info.ai = true;
   if (['승리', '패배', '중단'].includes(run.result)) Object.assign(info, { result: run.result, endFloor: Number(run.endFloor) || 0, endTime: clean(run.endTime, 20) });
   return [JSON.stringify(info), names.join('\t'), ...rows];
 }

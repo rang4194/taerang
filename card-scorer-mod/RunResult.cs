@@ -41,17 +41,18 @@ public static partial class Entry
 			// Not readable yet: tried again on the next check, except for old files.
 			if (run == null && !first) continue;
 			seenHistory.Add(name);
-			if (run != null) Safely(() => AddResult(run, late: first));
+			if (run == null) continue;
+			Safely(() => { if (AddResult(LogPath(run.Seed), run, late: first)) ended.Enqueue(run.Seed); });
+			Safely(() => { if (AddResult(AiPath(run.Seed), run, late: first)) AddToBatch(run.Seed); });
 		}
 	}
 
-	private static void AddResult(RunHistory run, bool late)
+	private static bool AddResult(string path, RunHistory run, bool late)
 	{
-		string path = LogPath(run.Seed);
-		if (!File.Exists(path)) return;
+		if (!File.Exists(path)) return false;
 		string[] lines = File.ReadAllLines(path);
 		var info = JsonSerializer.Deserialize<Dictionary<string, object>>(lines[0])!;
-		if (lines.Length < 3 || info.ContainsKey("result")) return;
+		if (lines.Length < 3 || info.ContainsKey("result")) return false;
 
 		DateTime end = DateTime.Now;
 		if (late)
@@ -66,6 +67,6 @@ public static partial class Entry
 		info["endTime"] = end.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture);
 		lines[0] = JsonSerializer.Serialize(info);
 		File.WriteAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(true));
-		ended.Enqueue(run.Seed);
+		return true;
 	}
 }

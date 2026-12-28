@@ -44,6 +44,7 @@ public static partial class Entry
 	private static ulong nextLogCheck;
 	private static int unsentFloor;
 	private static bool quiet;
+	private static bool aiLog = true;
 
 	private static void Hook()
 	{
@@ -63,6 +64,8 @@ public static partial class Entry
 		foreach (string show in new[] { "ShowDrops", "UpdateDrops", "ShowMapBadges" }) harmony.Patch(overlay.GetMethod(show, Any)!, prefix: Mine(nameof(OnlyWithHints)));
 		harmony.Patch(session.GetMethod("Execute", Any)!, prefix: Mine(nameof(WaitForValues)));
 		harmony.Patch(AiowType("Sts2AiMod.HandleExec").GetMethod("Execute", Any)!, prefix: Mine(nameof(BeforeAiAction)), finalizer: Mine(nameof(AfterAiAction)));
+		harmony.Patch(session.GetMethod("Tick", Any)!, prefix: Mine(nameof(BeforeSessionTick)));
+		harmony.Patch(typeof(MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen.NGameOverScreen).GetMethod("_Ready", Any)!, postfix: Mine(nameof(AfterGameOver)));
 		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
 		GD.Print("CardScorer: choice log ready");
 	}
@@ -88,6 +91,12 @@ public static partial class Entry
 		if (Get(screen, "Screen")!.ToString() != "CardSelect") return;
 		object root = Get(seenScreen!, "Root")!;
 		if (picking != null && !ReferenceEquals(picking.Root, root)) FinishPick();
+		if (picking == null)
+		{
+			// Clicks left over from a screen that was never ranked do not belong to this one.
+			picked.Clear();
+			pickedByAi = false;
+		}
 		// Once a card is selected AIow ranks what is left, so the values from before the first selection are kept.
 		bool untouched = Get(screen, "SelectedIndices") is not ICollection { Count: > 0 } && picked.Count == 0;
 		if (picking == null || untouched) picking = Snapshot();
@@ -139,7 +148,7 @@ public static partial class Entry
 	// Skipping Execute only postpones the AI's click: AIow asks again on its next poll.
 	private static bool WaitForValues(object __instance)
 	{
-		if (off) return true;
+		if (off || !aiLog) return true;
 		bool go = true;
 		Safely(() =>
 		{
@@ -163,7 +172,7 @@ public static partial class Entry
 	{
 		aiActing = true;
 		acting = null;
-		Safely(() => acting = Ready(__args[1]) ? Snapshot() : null);
+		Safely(() => acting = Ready(__args[1], byAi: true) ? Snapshot(__args[1]) : null);
 	}
 
 	private static void AfterAiAction(object[] __args, object? __result)
@@ -171,7 +180,10 @@ public static partial class Entry
 		aiActing = false;
 		Safely(() =>
 		{
-			if (__result?.ToString() == "Executed") Took(acting, __args[1], byAi: true);
+			if (__result?.ToString() != "Executed") return;
+			// Confirming or skipping without a card is the AI's pick as well.
+			if (picking != null) pickedByAi = true;
+			Took(acting, __args[1], byAi: true);
 		});
 		acting = null;
 	}
@@ -187,9 +199,11 @@ public static partial class Entry
 
 	private static string KindOf(object handle) => Get(handle, "Kind")!.ToString()!;
 
-	private static bool Ready(object handle) =>
+	// The AI also claims rewards, uses potions between fights and plays the crystal sphere. Those are logged for the AI only.
+	private static bool Ready(object handle, bool byAi = false) =>
 		seenScreen != null && !CombatManager.Instance.IsInProgress && Get(seenSession!, "requested") is { } request && ReferenceEquals(request, seenRequest)
-		&& KindOf(handle) is "PickCardReward" or "CardRewardAlt" or "MapMove" or "EventOption" or "RestOption" or "Buy" or "PickRelic" or "SkipRelic" or "PickBundle" or "SelectCard" or "Leave";
+		&& (KindOf(handle) is "PickCardReward" or "CardRewardAlt" or "MapMove" or "EventOption" or "RestOption" or "Buy" or "PickRelic" or "SkipRelic" or "PickBundle" or "SelectCard" or "Leave"
+			|| byAi && KindOf(handle) is "TakeReward" or "UsePotion" or "DiscardPotion" or "MinigameCell");
 
 	private static object? Match(NClickableControl clicked)
 	{
@@ -211,6 +225,7 @@ public static partial class Entry
 		if (off) return;
 		if (KindOf(handle) == "SelectCard")
 		{
+			if (CombatManager.Instance.IsInProgress) return;
 			// Deck picks can be changed until confirmed, so they are written once the screen has closed.
 			if (Get(handle, "A") is CardModel card && !picked.Remove(card)) picked.Add(card);
 			pickedByAi = byAi;
@@ -227,7 +242,7 @@ public static partial class Entry
 	private static bool Same(object a, object b) => KindOf(a) == KindOf(b) && ReferenceEquals(Get(a, "A"), Get(b, "A")) && ReferenceEquals(Get(a, "B"), Get(b, "B"))
 		&& ReferenceEquals(Get(a, "Ref"), Get(b, "Ref")) && Equals(Get(a, "Key"), Get(b, "Key"));
 
-	private static Choice? Snapshot()
+	private static Choice? Snapshot(object? act = null)
 	{
 		if (seenScreen == null || seenRun == null || LocalContext.GetMe(seenRun) is not { } me) return null;
 		object context = Get(seenScreen, "Context")!;
@@ -273,10 +288,16 @@ public static partial class Entry
 			}
 			else
 			{
-				foreach (object handle in handles.Where(h => KindOf(h) is not ("UsePotion" or "DiscardPotion" or "TakeReward")))
+				foreach (object handle in handles.Where(h => act != null && KindOf(h) == "TakeReward" || KindOf(h) is not ("UsePotion" or "DiscardPotion" or "TakeReward")))
 					options.Add(Make(OptionName(handle, context, screen), null, ShareOf(handle), false, handle));
 			}
 		}
+		// A potion used between fights is not in the lists above.
+		if (act != null && KindOf(act) is "UsePotion" or "DiscardPotion")
+			options.Add(Make((KindOf(act!) == "UsePotion" ? "포션 사용: " : "") + OptionName(act!, context, screen), null, 0f, false, act!));
+		// The crystal sphere offers every cell with every tool: only the likeliest few are kept next to the one taken.
+		if (screen == "CrystalSphere" && act != null)
+			options = options.OrderByDescending(o => Same(o.Handle, act)).ThenByDescending(o => o.Share).Take(5).ToList();
 		if (options.Count < 2) return null;
 		string kind = screen switch
 		{
@@ -286,6 +307,9 @@ public static partial class Entry
 			"Event" => "이벤트",
 			"Rest" => "휴식",
 			"Treasure" => "유물 상자",
+			"Rewards" => "보상",
+			"Bundle" => "카드 묶음",
+			"CrystalSphere" => "수정구",
 			"CardSelect" => mode switch { "Removal" => "카드 제거", "Transform" => "카드 변화", "Upgrade" => "카드 강화", "Duplicate" => "카드 복제", "Enchant" => "인챈트", _ => "카드 선택" },
 			_ => "기타"
 		};
@@ -385,11 +409,12 @@ public static partial class Entry
 
 	private static void Write(Choice c, HashSet<int> taken, bool byAi)
 	{
-		string path = LogPath(c.Seed);
+		if (byAi && !aiLog) return;
+		string path = byAi ? AiPath(c.Seed) : LogPath(c.Seed);
 		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 		if (!File.Exists(path)) File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
 		{
-			["id"] = c.Seed, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension
+			["id"] = byAi ? "AI-" + c.Seed : c.Seed, ["ai"] = byAi, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension
 		}) + "\n" + Columns + "\n", new UTF8Encoding(true));
 		else UpdateColumns(path);
 		int number = File.ReadLines(path).Skip(2).Select(l => l.Split((char)9)[0]).Distinct().Count() + 1;
@@ -398,6 +423,11 @@ public static partial class Entry
 			taken.Contains(i) ? "1" : "", Number(o.Share), byAi ? "AI" : "나", c.Hp, c.MaxHp, c.Gold, c.Deck, c.Relics,
 			o.Card?.Id.Entry ?? "", EffectOf(o), c.Place));
 		File.AppendAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
+		if (byAi)
+		{
+			AddToBatch(c.Seed);
+			return;
+		}
 		unsentSeed = c.Seed;
 		unsentFloor = c.Floor;
 	}
@@ -431,6 +461,7 @@ public static partial class Entry
 		Hook();
 		if (off) return;
 		ulong time = Time.GetTicksMsec();
+		Safely(() => AutoRunTick(time));
 		if (time < nextLogCheck) return;
 		nextLogCheck = time + 250;
 		if (!toldShared && Shared && RunManager.Instance is { IsInProgress: true })
@@ -446,7 +477,7 @@ public static partial class Entry
 			else if (time - pickGoneAt > SettleMs) Safely(FinishPick);
 		}
 		Safely(() => CheckResults(time));
-		if (sending != null) return;
+		if (sending != null || BatchDue(time)) return;
 		if (ended.TryDequeue(out string? over))
 		{
 			SendLog(silent: RunManager.Instance is { IsInProgress: true }, over);
@@ -465,10 +496,15 @@ public static partial class Entry
 		if (seed == null || !File.Exists(LogPath(seed))) { Say("아직 기록된 선택이 없어요.", 6); return; }
 		(string Url, string Key)? own = Link();
 		if (own == null && !Shared) { Say("선택 기록을 저장했어요. sheet-link.txt의 주소와 열쇠를 확인해 주세요.", 8); return; }
-		string url = own?.Url ?? SharedUrl;
-		string text = (own is { } link ? $"LOG\t{link.Key}\n" : "SHARE\n") + File.ReadAllText(LogPath(seed)).Trim();
-		quiet = silent;
 		if (!silent) Say("선택 기록을 시트로 보내는 중...", 0);
+		Send(own, File.ReadAllText(LogPath(seed)).Trim(), silent);
+	}
+
+	private static void Send((string Url, string Key)? own, string log, bool silent)
+	{
+		string url = own?.Url ?? SharedUrl;
+		string text = (own is { } link ? $"LOG\t{link.Key}\n" : "SHARE\n") + log;
+		quiet = silent;
 		sending = Task.Run(async () =>
 		{
 			try { return "선택 기록: " + await Post(url, text).ConfigureAwait(false); }
