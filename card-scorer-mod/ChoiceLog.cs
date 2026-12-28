@@ -67,7 +67,7 @@ public static partial class Entry
 		harmony.Patch(session.GetMethod("Tick", Any)!, prefix: Mine(nameof(BeforeSessionTick)));
 		harmony.Patch(typeof(MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen.NGameOverScreen).GetMethod("_Ready", Any)!, postfix: Mine(nameof(AfterGameOver)));
 		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
-		Safely(() => GuardChests(harmony, Mine));
+		Safely(() => GuardRooms(harmony, Mine));
 		GD.Print("CardScorer: choice log ready");
 	}
 
