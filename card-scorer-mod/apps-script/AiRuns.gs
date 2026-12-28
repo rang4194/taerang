@@ -196,6 +196,11 @@ function writeAiTab(name, runs) {
   const won = tally('승리');
   const over = won + tally('패배');
   sheet.getRange(1, 1).setValue(`${results.size}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`);
+  try {
+    refreshAiStats(name);
+  } catch (error) {
+    console.warn('통계를 만들지 못했습니다: ' + error); // 데이터는 이미 저장됐습니다.
+  }
 }
 
 /** 한 판의 기록을 선택 하나당 한 줄로 줄입니다. */
