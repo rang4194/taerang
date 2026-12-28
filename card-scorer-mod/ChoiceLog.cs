@@ -69,6 +69,7 @@ public static partial class Entry
 		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
 		Safely(() => GuardRooms(harmony, Mine));
 		Safely(() => GuardGrids(harmony, Mine));
+		Safely(() => GuardAiPlay(harmony, Mine));
 		GD.Print("CardScorer: choice log ready");
 	}
 

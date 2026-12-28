@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
@@ -45,6 +44,7 @@ public static partial class Entry
 
 	private static void AutoRunTick(ulong time)
 	{
+		ReviveTick(time);
 		if (!autoRun || time < nextStep) return;
 		nextStep = time + StepMs;
 		bool playing = RunManager.Instance is { IsInProgress: true, HasRunEnded: false, IsAbandoned: false };
@@ -145,9 +145,6 @@ public static partial class Entry
 			Say("새 판에서 AI를 켜지 못했어요. F5를 눌러 주세요.", 30);
 			return;
 		}
-		if (liveSession == null || (bool)Get(liveSession, "disposed")! || Get(liveSession, "loaded") == null) return;
-		object session = liveSession;
-		MethodInfo Method(string name) => session.GetType().GetMethod(name, Any, Type.EmptyTypes)!;
-		if ((bool)Method("SingleplayerRunReady").Invoke(session, null)!) Method("ToggleAiPlay").Invoke(session, null);
+		SwitchAiOn();
 	}
 }
