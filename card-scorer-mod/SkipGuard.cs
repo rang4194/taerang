@@ -9,8 +9,8 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace CardScorer;
 
-// SpeedX presses a rest site's proceed button once more while the run is already travelling to the next room. That opens the map
-// on top of the next room, and AIow's AI travels on without visiting it: shops and events are skipped, and a chest stays closed.
+// SpeedX proceeds from a rest site or an event once more while the run is already travelling to the next room. That opens the map
+// on top of the next room, and AIow's AI travels on without visiting it: shops, rests and events are skipped, and a chest stays closed.
 // The game then still waits for that chest's relic, and the next treasure room fails to load, which stops the run.
 public static partial class Entry
 {
@@ -20,6 +20,7 @@ public static partial class Entry
 	{
 		harmony.Patch(typeof(NMapScreen).GetMethod("TravelToMapCoord", Any)!, postfix: mine(nameof(AfterTravelStarts)));
 		harmony.Patch(typeof(NRestSiteRoom).GetMethod("OnProceedButtonReleased", Any)!, prefix: mine(nameof(NotWhileTravelling)));
+		harmony.Patch(typeof(NEventRoom).GetMethod("Proceed", Any)!, prefix: mine(nameof(NoEventProceedWhileTravelling)));
 		harmony.Patch(AiowType("Sts2AiMod.LiveEncoderBridge").GetMethod("Read", Any)!, postfix: mine(nameof(BackToChest)));
 		harmony.Patch(typeof(TreasureRoomRelicSynchronizer).GetMethod("BeginRelicPicking", Any)!, prefix: mine(nameof(EndOldPicking)));
 	}
@@ -30,6 +31,14 @@ public static partial class Entry
 	{
 		if (off || travel is not { IsCompleted: false }) return true;
 		GD.Print("CardScorer: ignored a late proceed click");
+		return false;
+	}
+
+	private static bool NoEventProceedWhileTravelling(ref Task __result)
+	{
+		if (off || travel is not { IsCompleted: false }) return true;
+		GD.Print("CardScorer: ignored a late event proceed");
+		__result = Task.CompletedTask;
 		return false;
 	}
 

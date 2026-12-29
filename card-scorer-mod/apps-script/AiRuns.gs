@@ -195,7 +195,7 @@ function writeAiTab(name, runs) {
   const tally = result => [...results.values()].filter(value => value === result).length;
   const won = tally('승리');
   const over = won + tally('패배');
-  sheet.getRange(1, 1).setValue(`${results.size}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`);
+  sheet.getRange(1, 1).setValue(`${results.size}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')} · 진행 중 ${results.size - over - tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`);
   try {
     refreshAiStats(name);
   } catch (error) {
@@ -226,7 +226,7 @@ function aiChoices(lines) {
       block: first.kind in usual ? usual[first.kind] : 2,
       cells: {
         '판': run.time,
-        '결과': run.result || '',
+        '결과': run.result || '진행 중',
         '위치': `${first.chapter}-${first.room} ${first.place}`.trim(),
         '종류': first.kind,
         '고른 것': mine.map(item => item.option).join(', '),

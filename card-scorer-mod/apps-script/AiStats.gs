@@ -130,6 +130,8 @@ function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
     for (const { act, offered, picked, gains, cells } of statUnits(choices.filter(choice => choice.kind === kind), kind)) {
+      // 할 수 있는 것이 하나뿐이던 휴식은 고른 것이 아니므로 비율에서 뺍니다.
+      if (kind === '휴식' && offered.size < 2) continue;
       for (const option of offered) {
         if (!all.has(option)) all.set(option, { option, shown: {}, taken: {}, gains: [], runs: new Map() });
         const item = all.get(option);

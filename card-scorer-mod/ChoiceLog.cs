@@ -301,7 +301,9 @@ public static partial class Entry
 		// The crystal sphere offers every cell with every tool: only the likeliest few are kept next to the one taken.
 		if (screen == "CrystalSphere" && act != null)
 			options = options.OrderByDescending(o => Same(o.Handle, act)).ThenByDescending(o => o.Share).Take(5).ToList();
-		if (options.Count < 2) return null;
+		// A rest with a single possible action and a shop with nothing affordable are still visits, so the AI's are kept.
+		int least = act != null && (screen == "Shop" || screen == "Rest" && KindOf(act) == "RestOption") ? 1 : 2;
+		if (options.Count < least) return null;
 		string kind = screen switch
 		{
 			"CardReward" => "카드 보상",

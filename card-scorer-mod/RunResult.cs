@@ -32,7 +32,7 @@ public static partial class Entry
 
 		List<string> names = SaveManager.Instance.GetAllRunHistoryNames().ToList();
 		IEnumerable<string> fresh = first
-			? names.OrderByDescending(n => long.TryParse(Path.GetFileNameWithoutExtension(n), out long at) ? at : 0).Take(CatchUp).ToList()
+			? Unfinished(names.OrderByDescending(StartOf).ToList())
 			: names.Where(n => !seenHistory!.Contains(n)).ToList();
 		seenHistory ??= new HashSet<string>(names.Except(fresh));
 		foreach (string name in fresh)
@@ -45,6 +45,23 @@ public static partial class Entry
 			Safely(() => { if (AddResult(LogPath(run.Seed), run, late: first)) ended.Enqueue(run.Seed); });
 			Safely(() => { if (AddResult(AiPath(run.Seed), run, late: first)) AddToBatch(run.Seed); });
 		}
+	}
+
+	// History files are named after the start time of the run.
+	private static long StartOf(string name) => long.TryParse(Path.GetFileNameWithoutExtension(name), out long at) ? at : 0;
+
+	// The latest runs, and older ones that started shortly before a log that has no result yet.
+	private static List<string> Unfinished(List<string> names)
+	{
+		var open = new List<long>();
+		string folder = Path.GetDirectoryName(LogPath(""))!;
+		if (Directory.Exists(folder)) foreach (string file in Directory.GetFiles(folder, "*.tsv")) Safely(() =>
+		{
+			var info = JsonSerializer.Deserialize<Dictionary<string, object>>(File.ReadLines(file).First())!;
+			if (info.ContainsKey("result") || !info.TryGetValue("time", out object? time)) return;
+			if (DateTime.TryParseExact(time.ToString(), "yy-MM-dd HH.mm", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out DateTime at)) open.Add(new DateTimeOffset(at).ToUnixTimeSeconds());
+		});
+		return names.Where((name, i) => i < CatchUp || open.Any(at => StartOf(name) < at + 60 && StartOf(name) > at - 86400)).Take(100).ToList();
 	}
 
 	private static bool AddResult(string path, RunHistory run, bool late)
