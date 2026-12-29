@@ -3,7 +3,7 @@
  * 비율은 (고른 횟수 / 나온 횟수)입니다. 새 기록이 올 때마다 통째로 다시 만들므로 이 탭에 직접 적은 내용은 지워집니다.
  */
 const STAT_KINDS = [
-  ['지도', '지도'], ['카드 보상', '카드 보상'], ['상점', '상인'], ['카드 강화', '카드 강화'], ['카드 제거', '카드 제거'], ['이벤트', '미지'], ['휴식', '휴식'],
+  ['지도', '지도'], ['상점', '상점에서 산 것'], ['카드 제거', '지운 카드'], ['카드 보상', '카드 보상'], ['카드 강화', '카드 강화'], ['이벤트', '미지'], ['휴식', '휴식'],
 ];
 const STAT_COLUMNS = ['고른 것', '1막', '2막', '3막', '전체 비율', '고른 횟수', '나온 횟수', '승률변화 평균', '고른 판 승률'];
 const STAT_WIDTHS = [150, 100, 100, 100, 75, 75, 75, 85, 85];
@@ -11,14 +11,18 @@ const STAT_WIDTHS = [150, 100, 100, 100, 75, 75, 75, 85, 85];
 const VISIT_COLUMNS = ['가는 곳', '1막 평균', '2막 평균', '3막 평균', '세 막 합계'];
 const VISIT_PLACES = ['적', '엘리트', '미지', '휴식', '상인', '보물'];
 const STAT_START = VISIT_COLUMNS.length + 2;
+// 그 아래 표: 상점에 들른 것 중 산 비율과 지운 비율
+const SHOP_COLUMNS = ['상점에서', '1막', '2막', '3막', '전체'];
+const SHOP_ROW = 4 + VISIT_PLACES.length + 2;
+const SHOP_REMOVAL = '카드 제거';
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭을 새로 그립니다.
-const STAT_LAYOUT = '통계 구성 2';
+const STAT_LAYOUT = '통계 구성 3';
 
 function refreshAiStats(name) {
   const source = findAiTab(name);
   if (!source) return;
   const choices = readAiRows(source);
-  const visits = aiVisits(choices);
+  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices)];
   const stats = aiStats(choices);
   const width = STAT_START - 1 + STAT_KINDS.length * (STAT_COLUMNS.length + 1) - 1;
   const height = Math.max(visits.length, ...stats.map(rows => rows.length));
@@ -89,21 +93,50 @@ function visitedRooms(rooms, act) {
   return found;
 }
 
+/** 비율의 한 번으로 셀 묶음. 상점은 살 때마다 남은 물건을 다시 고르므로, 한 번 들른 것을 한 번으로 묶습니다. */
+function statUnits(choices, kind) {
+  const units = new Map();
+  choices.forEach(({ cells }, i) => {
+    const key = kind === '상점' ? `${cells['판 번호']} ${cells['위치']}` : i;
+    if (!units.has(key)) units.set(key, { act: Number(String(cells['위치']).split('-')[0]), offered: new Set(), picked: new Set(), gains: new Map(), cells });
+    const unit = units.get(key);
+    const offered = String(cells['선택지']).split(' / ').map(text => text.replace(/ -?\d+\.\d%$/, ''));
+    const text = String(cells['고른 것']);
+    const picked = offered.includes(text) ? [text] : text.split(', ');
+    // 상점에서는 나가기와 포션 버리기·사용을 빼고 살 수 있는 것만 셉니다.
+    const named = options => kind !== '상점' ? options
+      : options.filter(option => option && !['떠나기', '나가기'].includes(option) && !/ (버리기|사용)$/.test(option)).map(option => option === '카드 제거 서비스' ? SHOP_REMOVAL : option);
+    named(offered).forEach(option => unit.offered.add(option));
+    named(picked).forEach(option => unit.picked.add(option));
+    if (cells['승률변화'] !== '') named(picked).forEach(option => unit.gains.set(option, Number(cells['승률변화'])));
+  });
+  return [...units.values()];
+}
+
+/** 상점에 들른 것 중 무엇이라도 산 비율과 카드를 지운 비율 */
+function aiShops(choices) {
+  const visits = statUnits(choices.filter(choice => choice.kind === '상점'), '상점');
+  const row = (title, bought) => {
+    const rate = found => found.length ? `${Math.round(found.filter(bought).length / found.length * 100)}% (${found.filter(bought).length}/${found.length})` : '';
+    return [title, ...[1, 2, 3].map(act => rate(visits.filter(visit => visit.act === act))), rate(visits)];
+  };
+  return [
+    row('물건을 산 비율', visit => [...visit.picked].some(option => option !== SHOP_REMOVAL)),
+    row('카드를 지운 비율', visit => visit.picked.has(SHOP_REMOVAL)),
+  ];
+}
+
 function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
-    for (const { cells } of choices.filter(choice => choice.kind === kind)) {
-      const act = Number(String(cells['위치']).split('-')[0]);
-      const offered = String(cells['선택지']).split(' / ').map(text => text.replace(/ -?\d+\.\d%$/, ''));
-      const text = String(cells['고른 것']);
-      const picked = new Set((offered.includes(text) ? [text] : text.split(', ')));
-      for (const option of new Set(offered)) {
+    for (const { act, offered, picked, gains, cells } of statUnits(choices.filter(choice => choice.kind === kind), kind)) {
+      for (const option of offered) {
         if (!all.has(option)) all.set(option, { option, shown: {}, taken: {}, gains: [], runs: new Map() });
         const item = all.get(option);
         item.shown[act] = (item.shown[act] || 0) + 1;
         if (!picked.has(option)) continue;
         item.taken[act] = (item.taken[act] || 0) + 1;
-        if (cells['승률변화'] !== '') item.gains.push(Number(cells['승률변화']));
+        if (gains.has(option)) item.gains.push(gains.get(option));
         if (['승리', '패배'].includes(cells['결과'])) item.runs.set(cells['판 번호'], cells['결과'] === '승리');
       }
     }
@@ -148,6 +181,8 @@ function aiStatsTab(name, width) {
     sheet.setColumnWidth(1 + i, i ? 85 : 150);
   });
   sheet.getRange(4 + VISIT_PLACES.length, 2, 1, 3).setNumberFormat('0');
+  sheet.getRange(SHOP_ROW, 1, 1, SHOP_COLUMNS.length).setFontWeight('bold').setBackground('#eeeeee');
+  sheet.getRange(SHOP_ROW + 1, 2, 2, SHOP_COLUMNS.length - 1).setNumberFormat('@');
   sheet.setColumnWidth(STAT_START - 1, 30);
   STAT_KINDS.forEach(([, label], b) => {
     const start = STAT_START + b * (STAT_COLUMNS.length + 1);
