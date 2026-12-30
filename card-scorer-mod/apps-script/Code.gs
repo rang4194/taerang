@@ -359,6 +359,11 @@ function resultRows(items) {
     });
 }
 
+/** 새 판 탭 자리: 'ai…통계' 탭 바로 다음. 통계 탭이 없으면 첫 탭 바로 옆. */
+function newRunPlace(book) {
+  return Math.max(1, ...book.getSheets().filter(tab => /^ai.*통계( \(\d+\))?$/.test(tab.getName())).map(tab => tab.getIndex()));
+}
+
 function drawLog(book, lines) {
   const run = JSON.parse(lines[0]);
   const names = lines[1].split('\t');
@@ -375,7 +380,7 @@ function drawLog(book, lines) {
   if (!sheet) {
     let name = wanted;
     for (let n = 2; book.getSheetByName(name); n++) name = `${wanted} (${n})`;
-    sheet = book.insertSheet(name, 1); // 첫 탭 바로 옆
+    sheet = book.insertSheet(name, newRunPlace(book));
   } else if (sheet.getName() !== wanted && !book.getSheetByName(wanted)) {
     sheet.setName(wanted);
   }
