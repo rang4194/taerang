@@ -37,7 +37,7 @@ public static partial class Entry
 	{
 		autoRun = !autoRun;
 		restarting = wakeAi = false;
-		Say(autoRun ? "자동 다음 판 켜짐: AI가 하던 판이 끝나면 새 판을 시작해요." : "자동 다음 판 꺼짐 (Ctrl+Shift+F3: 켜기)", 6);
+		Say(autoRun ? "자동 다음 판과 수집 모드 켜짐: 판이 끝나면 새 판을 시작하고, 전투 배경·이펙트·캐릭터를 숨겨요." : "자동 다음 판과 수집 모드 꺼짐 (Ctrl+Shift+F3: 켜기)", 6);
 	}
 
 	private static bool AiWanted => liveSession != null && !(bool)Get(liveSession, "disposed")! && (bool)Get(Get(liveSession, "auto")!, "AiWanted")!;

@@ -50,6 +50,7 @@ public static partial class Entry
 		try
 		{
 			LogTick();
+			Safely(() => CollectTick(Time.GetTicksMsec()));
 			bool down = Input.IsKeyPressed(Key.F8);
 			bool pressed = down && !keyWasDown;
 			keyWasDown = down;

@@ -80,6 +80,7 @@ public static partial class Entry
 			if (last > end) end = last;
 		}
 		info["result"] = run.Win ? "승리" : run.WasAbandoned ? "중단" : "패배";
+		if (run.Acts.Count > 0) info["act1"] = run.Acts[0].Entry;
 		info["endFloor"] = run.MapPointHistory.Sum(act => act.Count);
 		info["endTime"] = end.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture);
 		lines[0] = JsonSerializer.Serialize(info);

@@ -28,7 +28,7 @@ public static partial class Entry
 	private const ulong SettleMs = 1500;
 
 	private sealed record Option(string Name, float? Win, float Share, bool Skip, object Handle, CardModel? Card, int Level, object? Enchantment);
-	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place);
+	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place, string Act1);
 
 	private static bool hooked;
 	private static object? seenSession, seenScreen, seenResult, seenRequest, loggedRequest, heldRequest;
@@ -72,6 +72,7 @@ public static partial class Entry
 		Safely(() => GuardShops(harmony, Mine));
 		Safely(() => AddWins(harmony, Mine));
 		Safely(() => GuardAiPlay(harmony, Mine));
+		Safely(() => harmony.Patch(typeof(MegaCrit.Sts2.Core.Saves.SaveManager).GetMethod("SavePrefsFile", Any)!, prefix: Mine(nameof(BeforePrefsSaved)), postfix: Mine(nameof(AfterPrefsSaved))));
 		GD.Print("CardScorer: choice log ready");
 	}
 
@@ -330,7 +331,7 @@ public static partial class Entry
 			_ => "기타"
 		};
 		return new Choice(Get(seenScreen, "Root")!, kind, now, options, seenRun.Rng.StringSeed, me.Character.Id.Entry, seenRun.TotalFloor,
-			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun));
+			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun), seenRun.Acts[0].Id.Entry);
 	}
 
 	private static string OptionName(object handle, object context, string screen)
@@ -430,7 +431,7 @@ public static partial class Entry
 		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 		if (!File.Exists(path)) File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
 		{
-			["id"] = byAi ? "AI-" + c.Seed : c.Seed, ["ai"] = byAi, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension
+			["id"] = byAi ? "AI-" + c.Seed : c.Seed, ["ai"] = byAi, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension, ["act1"] = c.Act1
 		}) + "\n" + Columns + "\n", new UTF8Encoding(true));
 		else UpdateColumns(path);
 		int number = File.ReadLines(path).Skip(2).Select(l => l.Split((char)9)[0]).Distinct().Count() + 1;
