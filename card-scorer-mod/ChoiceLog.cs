@@ -110,14 +110,21 @@ public static partial class Entry
 
 	private static bool HintsOn() => (bool)AiowType("Sts2AiMod.ModSettings").GetProperty("EnableHighlight", Any)!.GetValue(null)!;
 
-	private static bool WhatIfOpen(object session) => (bool)Get(Get(Get(session, "whatIf")!, "State")!, "IsActive")!;
+	// AIow 0.1.1 has no what-if window any more.
+	private static bool WhatIfOpen(object session) => Maybe(session, "whatIf") is { } window && (bool)Get(Get(window, "State")!, "IsActive")!;
+
+	// AIow cannot work out card and shop values with its newer model format, so they are not forced there.
+	private static bool NewModel(object session) => Maybe(session, "loaded") is { } model && Maybe(model, "Nx") is true;
+
+	private static object? Maybe(object target, string name) =>
+		target.GetType().GetProperty(name, Any) != null || target.GetType().GetField(name, Any) != null ? Get(target, name) : null;
 
 	// AIow computes the win rate of each option only while its hints are shown and its AI play is off. The log needs them always.
 	private static void AllowValues(object __instance, ref bool __result)
 	{
 		if (__result || off) return;
 		bool allow = false;
-		Safely(() => allow = !CombatManager.Instance.IsInProgress && !WhatIfOpen(__instance)
+		Safely(() => allow = !CombatManager.Instance.IsInProgress && !WhatIfOpen(__instance) && !NewModel(__instance)
 			&& ((bool)Get(Get(__instance, "play")!, "Active")! || !(bool)Get(Get(__instance, "auto")!, "AiWanted")!));
 		__result = allow;
 	}
