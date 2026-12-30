@@ -70,6 +70,7 @@ public static partial class Entry
 		Safely(() => GuardRooms(harmony, Mine));
 		Safely(() => GuardGrids(harmony, Mine));
 		Safely(() => GuardShops(harmony, Mine));
+		Safely(() => AddWins(harmony, Mine));
 		Safely(() => GuardAiPlay(harmony, Mine));
 		GD.Print("CardScorer: choice log ready");
 	}
@@ -171,10 +172,11 @@ public static partial class Entry
 				heldRequest = request;
 				heldSince = Time.GetTicksMsec();
 			}
-			if (Time.GetTicksMsec() - heldSince > HoldMs) return;
+			bool extra = ReferenceEquals(request, seenRequest) && WantsExtra;
+			if (Time.GetTicksMsec() - heldSince > (extra ? ExtraHoldMs : HoldMs)) return;
 			object drops = Get(__instance, "drops")!;
 			bool Busy(object owner) => Get(owner, "pending") is Task { IsCompleted: false };
-			go = ReferenceEquals(request, seenRequest) && !Busy(drops) && !Busy(Get(drops, "Map")!);
+			go = ReferenceEquals(request, seenRequest) && !Busy(drops) && !Busy(Get(drops, "Map")!) && (!extra || ExtraDone);
 		});
 		return go;
 	}
@@ -301,7 +303,7 @@ public static partial class Entry
 			else
 			{
 				foreach (object handle in handles.Where(h => act != null && KindOf(h) == "TakeReward" || KindOf(h) is not ("UsePotion" or "DiscardPotion" or "TakeReward")))
-					options.Add(Make(OptionName(handle, context, screen), null, ShareOf(handle), false, handle));
+					options.Add(Make(OptionName(handle, context, screen), ExtraWin(handle), ShareOf(handle), false, handle));
 			}
 		}
 		// A potion used between fights is not in the lists above.
@@ -474,6 +476,7 @@ public static partial class Entry
 	{
 		Hook();
 		if (off) return;
+		Safely(ExtraTick);
 		ulong time = Time.GetTicksMsec();
 		Safely(() => AutoRunTick(time));
 		if (time < nextLogCheck) return;
