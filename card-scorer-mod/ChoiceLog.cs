@@ -69,6 +69,7 @@ public static partial class Entry
 		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
 		Safely(() => GuardRooms(harmony, Mine));
 		Safely(() => GuardGrids(harmony, Mine));
+		Safely(() => GuardShops(harmony, Mine));
 		Safely(() => GuardAiPlay(harmony, Mine));
 		GD.Print("CardScorer: choice log ready");
 	}
@@ -175,6 +176,7 @@ public static partial class Entry
 	{
 		aiActing = true;
 		acting = null;
+		aiPurchase = null;
 		Safely(() => acting = Ready(__args[1], byAi: true) ? Snapshot(__args[1]) : null);
 	}
 
@@ -183,7 +185,7 @@ public static partial class Entry
 		aiActing = false;
 		Safely(() =>
 		{
-			if (__result?.ToString() != "Executed") return;
+			if (__result?.ToString() != "Executed" || PurchaseRefused) return;
 			// Confirming or skipping without a card is the AI's pick as well.
 			if (picking != null) pickedByAi = true;
 			Took(acting, __args[1], byAi: true);

@@ -25,7 +25,11 @@ public static partial class Entry
 		harmony.Patch(typeof(TreasureRoomRelicSynchronizer).GetMethod("BeginRelicPicking", Any)!, prefix: mine(nameof(EndOldPicking)));
 	}
 
-	private static void AfterTravelStarts(Task __result) => travel = __result;
+	private static void AfterTravelStarts(Task __result)
+	{
+		travel = __result;
+		refused.Clear();
+	}
 
 	private static bool NotWhileTravelling()
 	{
