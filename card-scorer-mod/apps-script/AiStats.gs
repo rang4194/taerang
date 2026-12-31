@@ -1,6 +1,6 @@
 /**
  * 'ai사일런트통계' 탭: AI가 무엇을 먼저 고르는지 막별로 보여줍니다.
- * 비율은 (고른 횟수 / 나온 횟수)입니다. 새 기록이 올 때마다 통째로 다시 만들므로 이 탭에 직접 적은 내용은 지워집니다.
+ * 비율은 (고른 횟수 / 나온 횟수)입니다. 백업에 있는 모든 판으로, 판이 끝날 때마다 통째로 다시 만들므로 이 탭에 직접 적은 내용은 지워집니다.
  */
 const STAT_KINDS = [
   ['지도', '지도'], ['상점', '상점에서 산 것'], ['카드 제거', '지운 카드'], ['카드 보상', '카드 보상'], ['카드 강화', '카드 강화'], ['이벤트', '미지'], ['휴식', '휴식'],
@@ -23,13 +23,13 @@ const SHOP_ROW = 4 + VISIT_PLACES.length + 2;
 const SHOP_REMOVAL = '카드 제거';
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭을 새로 그립니다.
 const STAT_LAYOUT = '통계 구성 4';
+// 끝난 판이 없어도 이만큼 지났으면 다시 셉니다.
+const STAT_MINUTES = 10;
 
 function refreshAiStats(name) {
   const source = findAiTab(name);
   if (!source) return;
-  const choices = readAiRows(source);
-  const types = aiActTypes();
-  for (const choice of choices) choice.type = types.get(choice.cells['판 번호']);
+  const { choices, results } = readAiSummaries(name);
   const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices)];
   const stats = aiStats(choices);
   const width = STAT_START - 1 + STAT_KINDS.length * (STAT_COLUMNS.length + 1) - 1;
@@ -43,37 +43,50 @@ function refreshAiStats(name) {
   visits.forEach((row, r) => row.forEach((value, c) => { grid[r][c] = value; }));
   stats.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][STAT_START - 1 + b * (STAT_COLUMNS.length + 1) + c] = value; })));
   sheet.getRange(4, 1, grid.length, width).setValues(grid);
-  sheet.getRange(1, 1).setValue(`AI가 고른 비율 (고른 횟수/나온 횟수) · ${source.getRange(1, 1).getValue()}`);
+  const tally = result => results.filter(value => value === result).length;
+  const won = tally('승리');
+  const over = won + tally('패배');
+  const title = `${results.length}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')} · 진행 중 ${results.length - over - tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`;
+  source.getRange(1, 1).setValue(title + (results.length > AI_SHOWN ? ` (아래에는 최근 ${AI_SHOWN}판쯤만 보입니다)` : ''));
+  sheet.getRange(1, 1).setValue(`AI가 고른 비율 (고른 횟수/나온 횟수) · ${title}`);
+  sheet.getRange(1, 2).setNote(String(Date.now()));
 }
 
-/** 판 번호마다 1막 종류. AI 탭에는 없는 값이라 백업의 판 정보에서 읽습니다. */
-function aiActTypes() {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(AI_BACKUP);
-  if (!sheet || !sheet.getLastRow()) return new Map();
-  return new Map(sheet.getRange(1, 1, sheet.getLastRow(), 2).getValues().filter(row => row[0] !== '').map(([id, text]) => [id, JSON.parse(text.split('\n')[0]).act1]));
+/** 통계를 센 지 오래됐는지. 센 시각은 통계 탭 B1 메모에 있습니다. */
+function areAiStatsOld(name) {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(name + '통계');
+  return !sheet || Date.now() - Number(sheet.getRange(1, 2).getNote()) > STAT_MINUTES * 60000;
+}
+
+/** 한 판에서 통계에 쓰는 값만 짧게 모은 글. 백업 2열에 들어갑니다. */
+function aiSummary(lines) {
+  const run = JSON.parse(lines[0]);
+  const choices = aiChoices(lines).map(({ cells }) => [cells['종류'], cells['위치'], cells['고른 것'], cells['선택지'].replace(/ -?\d+\.\d%(?= \/ |$)/g, ''), cells['승률변화'] === '' ? '' : Number(cells['승률변화'].toFixed(5))]);
+  const text = JSON.stringify({ result: run.result || '진행 중', act1: run.act1, choices });
+  return text.length < 49000 ? text : ''; // 한 칸에는 5만 자까지만 들어갑니다.
+}
+
+/** 백업의 요약을 선택 하나당 한 묶음으로 읽습니다. */
+function readAiSummaries(name) {
+  const sheet = aiBackupTab(name);
+  const last = sheet ? sheet.getLastRow() : 0;
+  const choices = [];
+  const results = [];
+  for (let row = 1; row <= last; row += 200) {
+    sheet.getRange(row, 1, Math.min(200, last - row + 1), 2).getValues().forEach(([id, text]) => {
+      if (id === '') return;
+      if (text === '') return console.warn('통계에서 뺀 판: ' + id);
+      const run = JSON.parse(text);
+      results.push(run.result);
+      for (const [kind, place, picked, offered, gain] of run.choices) choices.push({ kind, type: run.act1, cells: { '판 번호': id, '결과': run.result, '위치': place, '고른 것': picked, '선택지': offered, '승률변화': gain } });
+    });
+  }
+  return { choices, results };
 }
 
 /** 그 막의 열에 들어갈 값인지 */
 function inAct(part, act, type) {
   return part.act === act && (!part.type || part.type === type);
-}
-
-/** AI 탭의 데이터를 선택 하나당 한 묶음으로 읽습니다. */
-function readAiRows(sheet) {
-  const count = sheet.getLastRow() - AI_FIRST_ROW + 1;
-  if (count < 1) return [];
-  const layout = aiLayout();
-  const end = layout[layout.length - 1];
-  const values = sheet.getRange(AI_FIRST_ROW, 1, count, end.start + end.columns.length - 1).getValues();
-  const kinds = ['지도', '이벤트', null, '상점', null];
-  const found = [];
-  layout.forEach((block, b) => {
-    for (const row of values) {
-      const cells = Object.fromEntries(block.columns.map((title, i) => [title, row[block.start - 1 + i]]));
-      if (cells['판 번호'] !== '') found.push({ kind: kinds[b] || cells['종류'], cells });
-    }
-  });
-  return found;
 }
 
 /** 막마다 어떤 칸에 평균 몇 번 갔는지 셉니다. */

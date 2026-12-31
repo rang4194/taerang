@@ -1,6 +1,6 @@
 /**
  * 'ai사일런트전투' 탭: AI가 끝낸 전투를 한 줄씩 쌓습니다. (모드 0.5.0부터)
- * 값은 AI 기록과 같이 오고 같은 백업에 들어가므로, 탭을 지워도 되살아납니다. 같은 판이 다시 오면 그 판의 줄만 바꿉니다.
+ * 값은 AI 기록과 같이 오고 같은 백업에 들어가므로, 탭을 지워도 되살아납니다. 같은 판이 다시 오면 그 판의 줄만 바꿉니다. 최근 판만이 아니라 백업의 모든 판이 있습니다.
  */
 const FIGHT_KIND = '전투';
 const FIGHT_COLUMNS = ['판', '결과', '위치', '적', '턴', '잃은 체력', '남은 체력', '최대 체력', '쓴 포션', '쓴 카드', 'PC', '판 번호'];
@@ -10,8 +10,14 @@ const FIGHT_FIRST_ROW = 3;
 
 /** 새로 온 판들의 전투를 적습니다. 탭이 없으면 백업에 있는 판까지 모두 적습니다. */
 function saveAiFights(name, runs) {
-  if (findFightTab(name)) return writeAiFights(name, runs);
-  if (runs.some(lines => aiFights(lines).length)) writeAiFights(name, groupAiRuns(readAiBackup()).get(name));
+  if (findFightTab(name)) writeAiFights(name, runs.map(lines => [JSON.parse(lines[0]).id, aiFights(lines)]));
+  else if (runs.some(lines => aiFights(lines).length)) rebuildAiFights(name);
+}
+
+function rebuildAiFights(name) {
+  const fights = [];
+  eachAiRun(name, 0, lines => fights.push([JSON.parse(lines[0]).id, aiFights(lines)]));
+  if (fights.some(([, rows]) => rows.length)) writeAiFights(name, fights);
 }
 
 /** 전투 탭도 A1 메모로 알아봅니다. */
@@ -36,27 +42,8 @@ function aiFights(lines) {
   ]);
 }
 
-function writeAiFights(name, runs) {
-  const added = runs.flatMap(aiFights);
-  let sheet = findFightTab(name);
-  if (!sheet && !added.length) return;
-  sheet = sheet || fightTab(name);
-  const width = FIGHT_COLUMNS.length;
-  const old = Math.max(sheet.getLastRow() - FIGHT_FIRST_ROW + 1, 0);
-  const incoming = new Set(runs.map(lines => JSON.parse(lines[0]).id));
-  const kept = (old ? sheet.getRange(FIGHT_FIRST_ROW, 1, old, width).getValues() : []).filter(row => row[width - 1] !== '' && !incoming.has(row[width - 1]));
-  const rows = [...kept, ...added];
-  const mean = title => {
-    const values = rows.map(row => row[FIGHT_COLUMNS.indexOf(title)]).filter(value => value !== '');
-    return values.length ? (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1) : '-';
-  };
-  sheet.getRange(1, 1).setValue(`전투 ${rows.length}번 · 평균 ${mean('턴')}턴 · 평균 잃은 체력 ${mean('잃은 체력')}`);
-  // 줄이 줄었을 때 예전 값이 남지 않도록 있던 줄까지 덮어씁니다.
-  const grid = [...rows, ...Array.from({ length: Math.max(old - rows.length, 0) }, () => Array(width).fill(''))];
-  if (!grid.length) return;
-  const missing = FIGHT_FIRST_ROW + grid.length - 1 - sheet.getMaxRows();
-  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing + 500);
-  sheet.getRange(FIGHT_FIRST_ROW, 1, grid.length, width).setValues(grid);
+function writeAiFights(name, fights) {
+  updateRuns(findFightTab(name) || fightTab(name), FIGHT_FIRST_ROW, 1, FIGHT_COLUMNS.length, new Map(fights));
 }
 
 function fightTab(name) {
@@ -71,6 +58,7 @@ function fightTab(name) {
   }
   if (!sheet) sheet = book.insertSheet(title, newRunPlace(book));
   const width = FIGHT_COLUMNS.length;
+  if (sheet.getMaxColumns() > width) sheet.deleteColumns(width + 1, sheet.getMaxColumns() - width); // 빈 칸도 시트의 칸 수 한도에 들어갑니다.
   sheet.getRange(1, 1, sheet.getMaxRows(), width).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
   sheet.getRange(1, 1, 2, width).setFontWeight('bold');
   sheet.getRange(1, 1).setHorizontalAlignment('left').setWrapStrategy(SpreadsheetApp.WrapStrategy.OVERFLOW);
@@ -79,6 +67,11 @@ function fightTab(name) {
     sheet.getRange(FIGHT_FIRST_ROW, i + 1, sheet.getMaxRows() - FIGHT_FIRST_ROW + 1, 1).setNumberFormat(FIGHT_NUMBERS.includes(column) ? '0' : '@');
     sheet.setColumnWidth(i + 1, FIGHT_WIDTHS[i]);
   });
+  const all = title => {
+    const letter = String.fromCharCode(65 + FIGHT_COLUMNS.indexOf(title));
+    return `${letter}${FIGHT_FIRST_ROW}:${letter}`;
+  };
+  sheet.getRange(1, 1).setFormula(`="전투 "&COUNT(${all('턴')})&"번 · 평균 "&IFERROR(TEXT(AVERAGE(${all('턴')}),"0.0"),"-")&"턴 · 평균 잃은 체력 "&IFERROR(TEXT(AVERAGE(${all('잃은 체력')}),"0.0"),"-")`);
   sheet.setFrozenRows(2);
   sheet.getRange(1, 1).setNote('AI 전투 ' + name);
   return sheet;
