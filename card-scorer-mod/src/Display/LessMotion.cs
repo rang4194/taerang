@@ -19,11 +19,7 @@ public static partial class Entry
 	private static void MotionTick(ulong time)
 	{
 		bool down = Input.IsKeyPressed(Key.F3) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Alt) && !Input.IsKeyPressed(Key.Shift);
-		if (down && !motionKeyWasDown && !off)
-		{
-			lessMotion = !lessMotion;
-			Say(lessMotion ? "움직임 최소화 켜짐: 전투 배경·이펙트·캐릭터를 숨겨요. (Ctrl+Alt+F3: 끄기)" : "움직임 최소화 꺼짐", 6);
-		}
+		if (down && !motionKeyWasDown && !off) ToggleLessMotion();
 		motionKeyWasDown = down;
 
 		bool on = lessMotion && !off;
@@ -36,6 +32,12 @@ public static partial class Entry
 		Hide(room.BackCombatVfxContainer);
 		foreach (var creature in room.CreatureNodes)
 			if (GodotObject.IsInstanceValid(creature)) Hide(creature.Visuals);
+	}
+
+	private static void ToggleLessMotion()
+	{
+		lessMotion = !lessMotion;
+		Say(lessMotion ? "움직임 최소화 켜짐: 전투 배경·이펙트·캐릭터를 숨겨요. (Ctrl+Alt+F3: 끄기)" : "움직임 최소화 꺼짐", 6);
 	}
 
 	private static void SwitchHiding(bool on)

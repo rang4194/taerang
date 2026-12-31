@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using Godot;
 using HarmonyLib;
 
@@ -53,14 +52,24 @@ public static partial class Entry
 		Say("AI가 스스로 꺼져서 다시 켰어요. (끄려면 F5)", 6);
 	}
 
+	private static object? CallSession(string method) => liveSession!.GetType().GetMethod(method, Any, Type.EmptyTypes)!.Invoke(liveSession, null);
+
+	private static bool RunReady => liveSession != null && !(bool)Get(liveSession, "disposed")! && Get(liveSession, "loaded") != null && (bool)CallSession("SingleplayerRunReady")!;
+
+	// As the F5 key would. Switched off by hand, so nothing may switch it on again.
+	private static void ToggleAiPlay()
+	{
+		if (!AiWanted) { SwitchAiOn(); return; }
+		reviveAt = 0;
+		wakeAi = false;
+		CallSession("ToggleAiPlay");
+	}
+
 	// As the F5 key would, once the run is ready for it.
 	private static bool SwitchAiOn()
 	{
-		if (liveSession == null || (bool)Get(liveSession, "disposed")! || Get(liveSession, "loaded") == null) return false;
-		object session = liveSession;
-		MethodInfo Method(string name) => session.GetType().GetMethod(name, Any, Type.EmptyTypes)!;
-		if (!(bool)Method("SingleplayerRunReady").Invoke(session, null)!) return false;
-		Method("ToggleAiPlay").Invoke(session, null);
+		if (!RunReady) return false;
+		CallSession("ToggleAiPlay");
 		return true;
 	}
 }
