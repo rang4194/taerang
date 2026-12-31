@@ -51,6 +51,7 @@ public static partial class Entry
 		{
 			LogTick();
 			Safely(() => MotionTick(Time.GetTicksMsec()));
+			Safely(FramesTick);
 			bool down = Input.IsKeyPressed(Key.F8);
 			bool pressed = down && !keyWasDown;
 			keyWasDown = down;
