@@ -10,9 +10,13 @@ const AI_NAMES = { '네크로바인더': '네크', '아이언클래드': '아이
 const AI_BACKUP = '_AI기록 원본';
 const AI_CHUNK = 40000;
 const AI_BLOCKS = ['지도 선택', '미지 선택', '카드 선택', '상인 선택', '그 외 (휴식·보물·보상)'];
-const AI_COLUMNS = ['판', '결과', '위치', '종류', '고른 것', '최선', '최선과 차이', '승률변화', '현재 승률', '선택지', '판 번호'];
-const AI_WIDTHS = { '판': 120, '결과': 50, '위치': 110, '종류': 80, '고른 것': 150, '최선': 150, '최선과 차이': 95, '승률변화': 95, '현재 승률': 95, '선택지': 260, '판 번호': 60 };
-const AI_NUMBERS = ['최선과 차이', '승률변화', '현재 승률'];
+const AI_COLUMNS = ['판', '결과', '위치', '종류', '고른 것', '최선', '최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율', '선택지', '가진 카드', '유물', '포션', '판 번호'];
+// 가진 것은 카드 선택과 상인 선택에만 보여줍니다.
+const AI_HELD = ['가진 카드', '유물', '포션'];
+// 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭은 다음 기록이 올 때 백업으로 새로 그립니다.
+const AI_LAYOUT = 'AI 구성 2';
+const AI_WIDTHS = { '판': 120, '결과': 50, '위치': 110, '종류': 80, '고른 것': 150, '최선': 150, '최선과 차이': 95, '승률변화': 95, '현재 승률': 95, 'AI가 고를 비율': 95, '선택지': 260, '가진 카드': 360, '유물': 200, '포션': 150, '판 번호': 60 };
+const AI_NUMBERS = ['최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율'];
 const AI_FIRST_ROW = 6;
 // 탭 하나에 쌓을 판의 최대 개수
 const AI_LIMIT = 1000;
@@ -50,9 +54,10 @@ function saveAiRuns(runs) {
   backupAiRuns(runs);
   let all = null;
   for (const [name, group] of groupAiRuns(runs)) {
-    // 탭이 지워졌으면 백업에 있는 판까지 모두 다시 적습니다.
-    if (!findAiTab(name)) all = all || groupAiRuns(readAiBackup());
-    writeAiTab(name, findAiTab(name) ? group : all.get(name));
+    // 탭이 지워졌거나 열 구성이 예전 것이면 백업에 있는 판까지 모두 다시 적습니다.
+    const ready = isAiTabReady(name);
+    if (!ready) all = all || groupAiRuns(readAiBackup());
+    writeAiTab(name, ready ? group : all.get(name));
     try {
       saveAiFights(name, group);
     } catch (error) {
@@ -119,11 +124,27 @@ function findAiTab(name) {
   return isMine(sheet) ? sheet : book.getSheets().find(isMine) || null;
 }
 
+function isAiTabReady(name) {
+  const sheet = findAiTab(name);
+  return sheet !== null && sheet.getRange(2, 1).getNote() === AI_LAYOUT;
+}
+
+/** 열 구성이 예전 것인 AI 탭을 백업으로 새로 그립니다. */
+function updateAiTabs() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    for (const [name, runs] of groupAiRuns(readAiBackup())) if (!isAiTabReady(name)) writeAiTab(name, runs);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** 묶음마다 보일 열과 시작 열 */
 function aiLayout() {
   let start = 1;
   return AI_BLOCKS.map((title, i) => {
-    const columns = AI_COLUMNS.filter(name => name !== '종류' || i === 2 || i === 4);
+    const columns = AI_COLUMNS.filter(name => (name !== '종류' || i === 2 || i === 4) && (!AI_HELD.includes(name) || i === 2 || i === 3));
     const block = { title, columns, start };
     start += columns.length + 1;
     return block;
@@ -132,12 +153,16 @@ function aiLayout() {
 
 function aiTab(name, layout) {
   const found = findAiTab(name);
-  if (found) return found;
+  if (found && isAiTabReady(name)) return found;
   const book = SpreadsheetApp.getActive();
+  if (found) {
+    found.clear();
+    found.getRange(1, 1).setNote('AI 기록 ' + name); // 도중에 멈춰도 다음에 이 탭을 다시 찾습니다.
+  }
   let title = name;
-  let sheet = book.getSheetByName(title);
+  let sheet = found || book.getSheetByName(title);
   // 같은 이름으로 직접 만든 탭에 내용이 있으면 건드리지 않습니다.
-  for (let n = 2; sheet && sheet.getLastRow() > 0; n++) {
+  for (let n = 2; sheet && !found && sheet.getLastRow() > 0; n++) {
     title = `${name} (${n})`;
     sheet = book.getSheetByName(title);
   }
@@ -199,6 +224,7 @@ function writeAiTab(name, runs) {
   const grid = Array.from({ length: height }, () => Array(width).fill(''));
   blocks.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][layout[b].start - 1 + c] = value; })));
   if (height) sheet.getRange(AI_FIRST_ROW, 1, height, width).setValues(grid);
+  sheet.getRange(2, 1).setNote(AI_LAYOUT); // 다 적은 다음에 표시해야, 도중에 멈춘 탭을 다시 그립니다.
 
   const tally = result => [...results.values()].filter(value => value === result).length;
   const won = tally('승리');
@@ -217,6 +243,7 @@ function aiChoices(lines) {
   const names = lines[1].split('\t');
   const items = lines.slice(2).map(line => Object.fromEntries(line.split('\t').map((value, i) => [names[i], value])));
   markChapters(items);
+  fillHeld(items);
   const choices = new Map();
   for (const item of items) {
     if (item.kind === FIGHT_KIND) continue; // 전투는 전투 탭에 따로 적습니다. (AiFights)
@@ -243,6 +270,10 @@ function aiChoices(lines) {
         '최선과 차이': win === '' ? '' : win - best.win,
         '승률변화': win === '' ? '' : win - first.base,
         '현재 승률': first.base === '' ? '' : Number(first.base),
+        'AI가 고를 비율': mine.length === 1 && mine[0].share !== '' ? Number(mine[0].share) : '',
+        '가진 카드': first.deckCards,
+        '유물': first.relicNames,
+        '포션': first.potionNames,
         '선택지': options.map(item => item.win === '' ? item.option : `${item.option} ${percent(item.win)}`).join(' / '),
         '판 번호': run.id,
       },

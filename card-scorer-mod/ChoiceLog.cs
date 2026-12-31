@@ -28,7 +28,7 @@ public static partial class Entry
 	private const ulong SettleMs = 1500;
 
 	private sealed record Option(string Name, float? Win, float Share, bool Skip, object Handle, CardModel? Card, int Level, object? Enchantment);
-	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place, string Act1);
+	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place, string Act1, Held Held);
 
 	private static bool hooked;
 	private static object? seenSession, seenScreen, seenResult, seenRequest, loggedRequest, heldRequest;
@@ -332,7 +332,7 @@ public static partial class Entry
 			_ => "기타"
 		};
 		return new Choice(Get(seenScreen, "Root")!, kind, now, options, seenRun.Rng.StringSeed, me.Character.Id.Entry, seenRun.TotalFloor,
-			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun), seenRun.Acts[0].Id.Entry);
+			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun), seenRun.Acts[0].Id.Entry, HeldBy(me));
 	}
 
 	private static string OptionName(object handle, object context, string screen)
@@ -375,8 +375,8 @@ public static partial class Entry
 	private static string LogPath(string seed) => Path.Combine(OutDir, "선택기록", $"choices-{seed}.tsv");
 
 	// The sheet script reads values by these names, so new ones can be added without breaking older scripts.
-	// The last four belong to a fight (FightLog.cs). Choices leave them out.
-	private const string Columns = "no\tfloor\tkind\toption\tbase\twin\tpicked\tshare\tby\thp\tmaxHp\tgold\tdeck\trelics\tid\teffect\tplace\tturns\thpLost\tpotions\tcards";
+	// turns to cards belong to a fight (FightLog.cs), the three after them to a choice (Held.cs). The other kind leaves them out.
+	private const string Columns = "no\tfloor\tkind\toption\tbase\twin\tpicked\tshare\tby\thp\tmaxHp\tgold\tdeck\trelics\tid\teffect\tplace\tturns\thpLost\tpotions\tcards\tdeckCards\trelicNames\tpotionNames";
 
 	// What the option says it does. The event screen has already filled in the numbers.
 	private static string EffectOf(Option o)
@@ -450,7 +450,7 @@ public static partial class Entry
 		var lines = c.Options.Select((o, i) => string.Join("\t", number, c.Floor, c.Kind, o.Name, Number(c.Base), o.Win is { } win && float.IsFinite(win) ? Number(win) : "",
 			taken.Contains(i) ? "1" : "", Number(o.Share), byAi ? "AI" : "나", c.Hp, c.MaxHp, c.Gold, c.Deck, c.Relics,
 			o.Card?.Id.Entry ?? "", EffectOf(o), c.Place));
-		AppendLog(path, lines);
+		AppendLog(path, WithHeld(path, c.Held, lines));
 		if (byAi)
 		{
 			AddToBatch(c.Seed);
