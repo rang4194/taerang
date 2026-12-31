@@ -105,7 +105,7 @@ function saveLog(lines) {
   const book = SpreadsheetApp.getActive();
   let raw = book.getSheetByName(RAW_SHEET);
   if (!raw) {
-    raw = book.insertSheet(RAW_SHEET, book.getNumSheets());
+    raw = addTab(RAW_SHEET, book.getNumSheets());
     raw.hideSheet();
   }
   const kept = raw.getDataRange().getValues().filter(row => row[0] !== '' && row[0] !== id);
@@ -261,7 +261,7 @@ function drawLog(book, lines) {
   if (!sheet) {
     let name = wanted;
     for (let n = 2; book.getSheetByName(name); n++) name = `${wanted} (${n})`;
-    sheet = book.insertSheet(name, newRunPlace(book));
+    sheet = addTab(name, newRunPlace(book));
   } else if (sheet.getName() !== wanted && !book.getSheetByName(wanted)) {
     sheet.setName(wanted);
   }

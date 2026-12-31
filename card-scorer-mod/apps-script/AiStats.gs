@@ -216,7 +216,7 @@ function aiStatsTab(name, width) {
     title = `${base} (${n})`;
     sheet = book.getSheetByName(title);
   }
-  if (!sheet) sheet = book.insertSheet(title, 1);
+  if (!sheet) sheet = addTab(title, 1);
 
   if (width > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
   sheet.getRange(1, 1, sheet.getMaxRows(), width).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
@@ -245,5 +245,6 @@ function aiStatsTab(name, width) {
   sheet.setFrozenRows(3);
   sheet.getRange(1, 1).setNote(note);
   sheet.getRange(2, 1).setNote(STAT_LAYOUT);
+  SpreadsheetApp.flush();
   return sheet;
 }

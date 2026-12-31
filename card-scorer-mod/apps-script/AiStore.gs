@@ -42,7 +42,7 @@ function backupAiRuns(name, runs) {
   const book = SpreadsheetApp.getActive();
   let sheet = aiBackupTab(name);
   if (!sheet) {
-    sheet = book.insertSheet(AI_BACKUP.replace('{탭}', name), book.getNumSheets());
+    sheet = addTab(AI_BACKUP.replace('{탭}', name), book.getNumSheets());
     sheet.hideSheet();
   }
   const last = sheet.getLastRow();
@@ -128,7 +128,16 @@ function emptyTab(name, place) {
     title = `${name} (${n})`;
     sheet = book.getSheetByName(title);
   }
-  return sheet || book.insertSheet(title, place);
+  if (sheet) return sheet;
+  return addTab(title, place);
+}
+
+/** 새 탭을 만듭니다. 밀린 작업이 있을 때 탭을 만들거나, 만들자마자 한꺼번에 꾸미면 구글이 1분 넘게 멈추므로 앞뒤로 먼저 저장합니다. */
+function addTab(title, place) {
+  SpreadsheetApp.flush();
+  const sheet = SpreadsheetApp.getActive().insertSheet(title, place);
+  SpreadsheetApp.flush();
+  return sheet;
 }
 
 /** 표의 모양과 제목 줄. 제목은 firstRow 바로 윗줄입니다. 빈 칸도 시트의 칸 수 한도에 들어가므로 남는 열을 없앱니다. */
@@ -146,6 +155,7 @@ function drawTable(sheet, firstRow, columns, format, widths) {
     sheet.setColumnWidth(i + 1, widths[i]);
   });
   sheet.setFrozenRows(firstRow - 1);
+  SpreadsheetApp.flush();
 }
 
 /** [몇 번째 줄, 값들]을 적습니다. 이어진 줄은 한 번에 적습니다. */
