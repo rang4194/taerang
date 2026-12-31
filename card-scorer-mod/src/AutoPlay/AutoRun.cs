@@ -29,7 +29,11 @@ public static partial class Entry
 	private static int lastAscension;
 	private static ulong nextStep, restartSince, aiOnAt;
 
-	private static void BeforeSessionTick(object __instance) => liveSession = __instance;
+	private static void BeforeSessionTick(object __instance)
+	{
+		liveSession = __instance;
+		Safely(() => LookSooner(__instance));
+	}
 
 	private static void AfterGameOver(NGameOverScreen __instance) => gameOver = __instance;
 
