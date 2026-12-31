@@ -4,10 +4,11 @@ using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
 
 namespace CardScorer;
 
-// What the player held when a choice came up: the deck without the starting cards (rarity Basic, such as Strike and Defend),
+// What the player held when a choice came up: the deck without the basic Strikes and Defends (other starting cards are kept),
 // the relics and the potions. They change rarely, so a log only gets them when they differ from the last ones written there,
 // and only on the first line of the choice. The sheet script fills in the rest.
 public static partial class Entry
@@ -17,6 +18,9 @@ public static partial class Entry
 	private const string Nothing = "없음";
 
 	private static readonly Dictionary<string, Held> lastHeld = new();
+
+	// Twin Strike and the like also carry the Strike tag, but they are not basic.
+	private static bool PlainCard(CardModel card) => card.Rarity == CardRarity.Basic && card.Tags.Any(t => t is CardTag.Strike or CardTag.Defend);
 
 	// Without these the choice itself is still worth logging.
 	private static Held HeldBy(Player me)
@@ -31,7 +35,7 @@ public static partial class Entry
 			}
 		}
 		return new Held(
-			Read(() => me.Deck.Cards.Where(c => c.Rarity != CardRarity.Basic).Select(c => c.Title)),
+			Read(() => me.Deck.Cards.Where(c => !PlainCard(c)).Select(c => c.Title)),
 			Read(() => me.Relics.Select(r => r.Title.GetFormattedText())),
 			Read(() => me.PotionSlots.Where(p => p != null).Select(p => p!.Title.GetFormattedText())));
 	}
