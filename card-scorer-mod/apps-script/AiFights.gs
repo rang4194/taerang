@@ -20,21 +20,13 @@ function rebuildAiFights(name) {
   if (fights.some(([, rows]) => rows.length)) writeAiFights(name, fights);
 }
 
-/** 전투 탭도 A1 메모로 알아봅니다. */
 function findFightTab(name) {
-  const book = SpreadsheetApp.getActive();
-  const isMine = sheet => sheet && sheet.getRange(1, 1).getNote() === 'AI 전투 ' + name;
-  const sheet = book.getSheetByName(name + '전투');
-  return isMine(sheet) ? sheet : book.getSheets().find(isMine) || null;
+  return findNoted(name + '전투', 'AI 전투 ' + name);
 }
 
 /** 한 판의 전투를 FIGHT_COLUMNS 순서의 줄로 만듭니다. */
 function aiFights(lines) {
-  const run = JSON.parse(lines[0]);
-  const names = lines[1].split('\t');
-  const items = lines.slice(2).map(line => Object.fromEntries(line.split('\t').map((value, i) => [names[i], value])));
-  if (!items.some(item => item.kind === FIGHT_KIND)) return [];
-  markChapters(items);
+  const { run, items } = readAiRun(lines);
   const number = value => value === undefined || value === '' ? '' : Number(value);
   return items.filter(item => item.kind === FIGHT_KIND).map(item => [
     run.time, run.result || '진행 중', `${item.chapter}-${item.room} ${item.place}`.trim(), item.option,
@@ -47,32 +39,13 @@ function writeAiFights(name, fights) {
 }
 
 function fightTab(name) {
-  const book = SpreadsheetApp.getActive();
-  const base = name + '전투';
-  let title = base;
-  let sheet = book.getSheetByName(title);
-  // 같은 이름으로 직접 만든 탭에 내용이 있으면 건드리지 않습니다.
-  for (let n = 2; sheet && sheet.getLastRow() > 0; n++) {
-    title = `${base} (${n})`;
-    sheet = book.getSheetByName(title);
-  }
-  if (!sheet) sheet = book.insertSheet(title, newRunPlace(book));
-  const width = FIGHT_COLUMNS.length;
-  if (sheet.getMaxColumns() > width) sheet.deleteColumns(width + 1, sheet.getMaxColumns() - width); // 빈 칸도 시트의 칸 수 한도에 들어갑니다.
-  sheet.getRange(1, 1, sheet.getMaxRows(), width).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
-  sheet.getRange(1, 1, 2, width).setFontWeight('bold');
-  sheet.getRange(1, 1).setHorizontalAlignment('left').setWrapStrategy(SpreadsheetApp.WrapStrategy.OVERFLOW);
-  sheet.getRange(2, 1, 1, width).setValues([FIGHT_COLUMNS]).setBackground('#eeeeee');
-  FIGHT_COLUMNS.forEach((column, i) => {
-    sheet.getRange(FIGHT_FIRST_ROW, i + 1, sheet.getMaxRows() - FIGHT_FIRST_ROW + 1, 1).setNumberFormat(FIGHT_NUMBERS.includes(column) ? '0' : '@');
-    sheet.setColumnWidth(i + 1, FIGHT_WIDTHS[i]);
-  });
+  const sheet = emptyTab(name + '전투', newRunPlace(SpreadsheetApp.getActive()));
+  drawTable(sheet, FIGHT_FIRST_ROW, FIGHT_COLUMNS, column => FIGHT_NUMBERS.includes(column) ? '0' : '@', FIGHT_WIDTHS);
   const all = title => {
     const letter = String.fromCharCode(65 + FIGHT_COLUMNS.indexOf(title));
     return `${letter}${FIGHT_FIRST_ROW}:${letter}`;
   };
   sheet.getRange(1, 1).setFormula(`="전투 "&COUNT(${all('턴')})&"번 · 평균 "&IFERROR(TEXT(AVERAGE(${all('턴')}),"0.0"),"-")&"턴 · 평균 잃은 체력 "&IFERROR(TEXT(AVERAGE(${all('잃은 체력')}),"0.0"),"-")`);
-  sheet.setFrozenRows(2);
   sheet.getRange(1, 1).setNote('AI 전투 ' + name);
   return sheet;
 }

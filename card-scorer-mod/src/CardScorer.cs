@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Godot;
@@ -117,24 +116,6 @@ public static partial class Entry
 	}
 
 	private static string Clean(string text) => Regex.Replace(Regex.Replace(text, @"\[img[^\]]*\].*?\[/img\]", "◆").StripBbCode(), @"\s+", " ").Trim();
-
-	private static (string Url, string Key)? Link()
-	{
-		string path = Path.Combine(OutDir, "sheet-link.txt");
-		string[] lines = File.Exists(path) ? File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray() : Array.Empty<string>();
-		return lines.Length >= 2 && lines[0].StartsWith("https://script.google.com/macros/s/", StringComparison.Ordinal) && lines[0].EndsWith("/exec", StringComparison.Ordinal) ? (lines[0], lines[1]) : null;
-	}
-
-	private static async Task<string> Post(string url, string text)
-	{
-		using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(90) };
-		using var content = new System.Net.Http.StringContent(text, Encoding.UTF8, "text/plain");
-		using var response = await client.PostAsync(url, content).ConfigureAwait(false);
-		string reply = (await response.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim();
-		if (reply.StartsWith("OK ", StringComparison.Ordinal)) return $"시트에 {reply[3..]}개 기입 완료.";
-		if (reply.StartsWith("ERR ", StringComparison.Ordinal)) throw new InvalidOperationException(reply[4..]);
-		throw new InvalidOperationException($"웹앱 응답이 이상해요 (HTTP {(int)response.StatusCode}). 배포 설정을 확인해 주세요.");
-	}
 
 	private static string CharacterName(string id) => id switch
 	{
