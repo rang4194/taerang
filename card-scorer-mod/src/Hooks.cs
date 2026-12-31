@@ -39,8 +39,6 @@ public static partial class Entry
 		Safely(() => AddWins(harmony, Mine));
 		Safely(() => GuardAiPlay(harmony, Mine));
 		Safely(() => WatchFights(harmony, Mine));
-		Safely(() => GuardMonsters(harmony, Mine));
-		Safely(() => harmony.Patch(typeof(MegaCrit.Sts2.Core.Saves.SaveManager).GetMethod("SavePrefsFile", Any)!, prefix: Mine(nameof(BeforePrefsSaved)), postfix: Mine(nameof(AfterPrefsSaved))));
 		GD.Print("CardScorer: choice log ready");
 	}
 

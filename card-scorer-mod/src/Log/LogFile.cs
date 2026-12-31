@@ -84,7 +84,6 @@ public static partial class Entry
 
 	private static void Write(Choice c, HashSet<int> taken, bool byAi)
 	{
-		if (byAi && !aiLog) return;
 		string path = byAi ? AiPath(c.Seed) : LogPath(c.Seed);
 		StartLog(path, byAi, c.Seed, c.Character, c.Ascension, c.Act1);
 		int number = NextNumber(path);

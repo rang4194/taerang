@@ -11,10 +11,9 @@ using MegaCrit.Sts2.Core.Modding;
 namespace CardScorer;
 
 // Writes down the win rate AIow computed for every choice of a run and sends it to a Google Sheet (ChoiceLog.cs).
-// Shift+Alt+F8: sends the choice log of the current run now. It is also sent by itself after each floor and when the run ends.
-// Ctrl+Shift+F8: turns the separate log of the AI's own choices off or on again (AiLog.cs).
+// A run is sent by itself after each floor and when it ends, the AI's runs every three minutes (AiLog.cs).
 // Ctrl+Shift+F3: starts the next run by itself when a run played by the AI ends, off or on (AutoRun.cs).
-// Ctrl+Alt+F3: stops or restarts the movement of the monsters (StillMonsters.cs).
+// Ctrl+Alt+F3: hides what moves in combat, or shows it again (LessMotion.cs).
 // Ctrl+Alt+F8: turns the whole mod off or on again. It starts on every time the game starts.
 // It only reads AIow's values. It never clicks a choice; only the auto run presses menu buttons, between runs.
 [ModInitializer("Initialize")]
@@ -50,17 +49,11 @@ public static partial class Entry
 		try
 		{
 			LogTick();
-			Safely(() => CollectTick(Time.GetTicksMsec()));
-			Safely(StillTick);
+			Safely(() => MotionTick(Time.GetTicksMsec()));
 			bool down = Input.IsKeyPressed(Key.F8);
 			bool pressed = down && !keyWasDown;
 			keyWasDown = down;
-			if (pressed && Input.IsKeyPressed(Key.Alt))
-			{
-				if (Input.IsKeyPressed(Key.Ctrl)) Toggle();
-				else if (!off && sending == null && Input.IsKeyPressed(Key.Shift)) SendNow();
-			}
-			else if (pressed && !off && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift)) ToggleAiLog();
+			if (pressed && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Alt)) Toggle();
 			bool autoDown = Input.IsKeyPressed(Key.F3) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift);
 			if (autoDown && !autoKeyWasDown && !off) ToggleAutoRun();
 			autoKeyWasDown = autoDown;

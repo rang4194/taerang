@@ -14,7 +14,7 @@
 - `CardScorer.cs` 시작, 단축키, 화면 글자 / `Hooks.cs` AIow와 게임에 거는 곳 모음
 - `Log/` 기록: `ChoiceLog.cs` 선택 읽기, `LogFile.cs` 파일에 쓰기, `Sending.cs` 시트로 보내기, `AiLog.cs` AI 기록 모아 보내기, `RunResult.cs` 판 결과, `ExtraWins.cs` 휴식·상점 승률, `FightLog.cs` 전투 요약, `Held.cs` 가진 카드·유물·포션
 - `AutoPlay/` AI가 멈추지 않게: `AutoRun.cs`, `Revive.cs`, `SkipGuard.cs`, `GridGuard.cs`, `BuyGuard.cs`
-- `Display/` 화면: `Collect.cs` 수집 모드, `StillMonsters.cs` 몬스터 움직임
+- `Display/LessMotion.cs` 움직임 최소화
 
 앱스크립트 (`card-scorer-mod/apps-script/`):
 
@@ -47,11 +47,11 @@
 
 - AI 전투 요약: 전투마다 한 줄로 적, 턴 수, 잃은 체력, 쓴 포션, 카드별 사용 횟수 (`FightLog.cs`, `AiFights.gs`)
 - 선택할 때의 가진 카드(기본 타격·수비만 제외), 유물, 포션 (`Held.cs`). 바뀐 때만 보내고 시트의 `fillHeld`가 빈칸을 채웁니다.
-- 몬스터 움직임 끄기 `Ctrl+Alt+F3` (`StillMonsters.cs`)
+- 사용자가 쓰는 기능은 두 가지입니다: AI 자동 플레이 기록(+움직임 최소화), 직접 한 판 기록. 그래서 `Shift+Alt+F8`(바로 보내기), `Ctrl+Shift+F8`(AI 기록 끄기), `Shift+Alt+F3`(즉시 진행)을 뺐습니다. 0.4.10의 수집 모드(`Collect.cs`)는 `Ctrl+Alt+F3` 버튼이 있는 움직임 최소화(`LessMotion.cs`)가 됐고, 자동 다음 판과 함께 켜지고 꺼집니다.
 - AI 기록을 캐릭터마다 1,000판(`AI_LIMIT`)까지 `_AI기록 ai사일런트` 같은 숨긴 탭에 압축해 보관 (`AiStore.gs`). 처음 저장할 때 예전 `_AI기록 원본`을 캐릭터별로 나누고 `_AI기록 원본 (나누기 전)`으로 이름을 바꿔 남깁니다.
 - AI 탭은 표 하나에 필터가 있고 최근 300판쯤(`AI_SHOWN`)만 보입니다. 새 기록은 그 판의 줄만 고치고 덧붙입니다. AI 탭과 전투 탭에 `PC` 열이 있습니다.
 - 통계는 백업의 요약(2열)으로 모든 판을 셉니다. 판이 끝났거나 10분이 지났을 때만 다시 셉니다.
-- 소스를 `src/`로 옮기고 나눴습니다. 옮기기만 했고 동작은 같습니다.
+- 소스를 `src/`로 옮기고 나눴습니다.
 
 순서:
 
@@ -62,7 +62,7 @@
 5. 게임에서 확인합니다.
    - 이긴 전투와 진 전투가 한 줄씩만 적히고, 마지막에 쓴 카드가 들어가는지
    - `가진 카드`에 기본 타격·수비만 빠지고, 방금 얻은 카드는 다음 선택부터 보이는지
-   - `Ctrl+Alt+F3`: 대기 자세로 멈추는지, 공격·변신·부활 뒤 자세가 맞는지, 죽으면 사라지는지, 다시 켜면 움직이는지, 전투가 멈추지 않는지
+   - `Ctrl+Alt+F3`: 배경·이펙트·몸이 숨고 다시 나오는지, 자동 다음 판을 켜고 끌 때 함께 바뀌는지, 뺀 단축키가 반응하지 않는지
 
 ### 2. 그 밖
 

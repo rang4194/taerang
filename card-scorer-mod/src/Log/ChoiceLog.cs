@@ -38,7 +38,6 @@ public static partial class Entry
 	private static string? unsentSeed;
 	private static ulong nextLogCheck;
 	private static int unsentFloor;
-	private static bool aiLog = true;
 
 	private static void AfterPanel(object __instance, object[] __args) => Safely(() =>
 	{
@@ -118,7 +117,7 @@ public static partial class Entry
 	// Skipping Execute only postpones the AI's click: AIow asks again on its next poll.
 	private static bool WaitForValues(object __instance)
 	{
-		if (off || !aiLog) return true;
+		if (off) return true;
 		bool go = true;
 		Safely(() =>
 		{

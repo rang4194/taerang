@@ -43,7 +43,7 @@ public static partial class Entry
 
 	private static void LogFight(bool lost)
 	{
-		if (off || !aiLog || aiFoughtAt == 0 || Time.GetTicksMsec() - aiFoughtAt > AiFightMs) return;
+		if (off || aiFoughtAt == 0 || Time.GetTicksMsec() - aiFoughtAt > AiFightMs) return;
 		if (CombatManager.Instance.DebugOnlyGetState() is not { } fight || ReferenceEquals(fight, loggedFight)) return;
 		if (RunManager.Instance.DebugOnlyGetState() is not RunState run || LocalContext.GetMe(run) is not { } me) return;
 		// The game may look for a loss that is not there.
