@@ -5,23 +5,31 @@
 const STAT_KINDS = [
   ['지도', '지도'], ['상점', '상점에서 산 것'], ['카드 제거', '지운 카드'], ['카드 보상', '카드 보상'], ['카드 강화', '카드 강화'], ['이벤트', '미지'], ['휴식', '휴식'],
 ];
-const STAT_COLUMNS = ['고른 것', '1막', '2막', '3막', '전체 비율', '고른 횟수', '나온 횟수', '승률변화 평균', '고른 판 승률'];
-const STAT_WIDTHS = [150, 100, 100, 100, 75, 75, 75, 85, 85];
+// 막마다 한 열. 1막은 합계와, 종류별로 나눈 값을 함께 보여줍니다. 종류를 모르는 판은 합계에만 들어갑니다.
+const STAT_ACTS = [
+  { title: '1막', act: 1 }, { title: '1막 지하 선착장', act: 1, type: 'UNDERDOCKS' }, { title: '1막 과성장', act: 1, type: 'OVERGROWTH' },
+  { title: '2막', act: 2 }, { title: '3막', act: 3 },
+];
+const STAT_COLUMNS = ['고른 것', ...STAT_ACTS.map(part => part.title), '전체 비율', '고른 횟수', '나온 횟수', '승률변화 평균', '고른 판 승률'];
+const STAT_WIDTHS = [150, 100, 115, 100, 100, 100, 75, 75, 75, 85, 85];
+const STAT_FORMATS = ['@', ...STAT_ACTS.map(() => '@'), '0%', '0', '0', '0.00%', '0%'];
 // 맨 왼쪽 표: 막마다 평균 몇 번 갔는지. 그 막을 끝낸 판만 셉니다.
-const VISIT_COLUMNS = ['가는 곳', '1막 평균', '2막 평균', '3막 평균', '세 막 합계'];
+const VISIT_COLUMNS = ['가는 곳', ...STAT_ACTS.map(part => part.title), '세 막 합계'];
 const VISIT_PLACES = ['적', '엘리트', '미지', '휴식', '상인', '보물'];
 const STAT_START = VISIT_COLUMNS.length + 2;
 // 그 아래 표: 상점에 들른 것 중 산 비율과 지운 비율
-const SHOP_COLUMNS = ['상점에서', '1막', '2막', '3막', '전체'];
+const SHOP_COLUMNS = ['상점에서', ...STAT_ACTS.map(part => part.title), '전체'];
 const SHOP_ROW = 4 + VISIT_PLACES.length + 2;
 const SHOP_REMOVAL = '카드 제거';
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭을 새로 그립니다.
-const STAT_LAYOUT = '통계 구성 3';
+const STAT_LAYOUT = '통계 구성 4';
 
 function refreshAiStats(name) {
   const source = findAiTab(name);
   if (!source) return;
   const choices = readAiRows(source);
+  const types = aiActTypes();
+  for (const choice of choices) choice.type = types.get(choice.cells['판 번호']);
   const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices)];
   const stats = aiStats(choices);
   const width = STAT_START - 1 + STAT_KINDS.length * (STAT_COLUMNS.length + 1) - 1;
@@ -36,6 +44,18 @@ function refreshAiStats(name) {
   stats.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][STAT_START - 1 + b * (STAT_COLUMNS.length + 1) + c] = value; })));
   sheet.getRange(4, 1, grid.length, width).setValues(grid);
   sheet.getRange(1, 1).setValue(`AI가 고른 비율 (고른 횟수/나온 횟수) · ${source.getRange(1, 1).getValue()}`);
+}
+
+/** 판 번호마다 1막 종류. AI 탭에는 없는 값이라 백업의 판 정보에서 읽습니다. */
+function aiActTypes() {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(AI_BACKUP);
+  if (!sheet || !sheet.getLastRow()) return new Map();
+  return new Map(sheet.getRange(1, 1, sheet.getLastRow(), 2).getValues().filter(row => row[0] !== '').map(([id, text]) => [id, JSON.parse(text.split('\n')[0]).act1]));
+}
+
+/** 그 막의 열에 들어갈 값인지 */
+function inAct(part, act, type) {
+  return part.act === act && (!part.type || part.type === type);
 }
 
 /** AI 탭의 데이터를 선택 하나당 한 묶음으로 읽습니다. */
@@ -59,12 +79,12 @@ function readAiRows(sheet) {
 /** 막마다 어떤 칸에 평균 몇 번 갔는지 셉니다. */
 function aiVisits(choices) {
   const runs = new Map();
-  for (const { kind, cells } of choices) {
+  for (const { kind, cells, type } of choices) {
     const spot = String(cells['위치']).match(/^(\d+)-(\d+) ?(.*)$/);
     if (!spot) continue;
     const [act, room, place] = [Number(spot[1]), Number(spot[2]), spot[3]];
     const id = cells['판 번호'];
-    if (!runs.has(id)) runs.set(id, { won: false, acts: {} });
+    if (!runs.has(id)) runs.set(id, { won: false, type, acts: {} });
     const run = runs.get(id);
     run.won = run.won || cells['결과'] === '승리';
     const rooms = run.acts[act] = run.acts[act] || {};
@@ -72,13 +92,15 @@ function aiVisits(choices) {
     // 다음 칸에서 고를 것이 없었으면 기록이 없으므로, 지도에서 고른 것으로 채웁니다.
     if (kind === '지도' && !rooms[room + 1]) rooms[room + 1] = String(cells['고른 것']);
   }
-  const counts = [1, 2, 3].map(act => {
-    const done = [...runs.values()].filter(run => run.acts[act] && (run.won || run.acts[act + 1])).map(run => visitedRooms(run.acts[act], act));
+  const counts = STAT_ACTS.map(part => {
+    const act = part.act;
+    const done = [...runs.values()].filter(run => inAct(part, act, run.type) && run.acts[act] && (run.won || run.acts[act + 1])).map(run => visitedRooms(run.acts[act], act));
     return { done: done.length, of: place => done.reduce((sum, rooms) => sum + rooms.filter(name => name === place).length, 0) };
   });
   const rows = VISIT_PLACES.map(place => {
     const means = counts.map(count => count.done ? count.of(place) / count.done : '');
-    return [place, ...means, means.includes('') ? '' : means.reduce((a, b) => a + b, 0)];
+    const whole = means.filter((mean, i) => !STAT_ACTS[i].type);
+    return [place, ...means, whole.includes('') ? '' : whole.reduce((a, b) => a + b, 0)];
   });
   return [...rows, ['막을 끝낸 판', ...counts.map(count => count.done), '']];
 }
@@ -96,9 +118,9 @@ function visitedRooms(rooms, act) {
 /** 비율의 한 번으로 셀 묶음. 상점은 살 때마다 남은 물건을 다시 고르므로, 한 번 들른 것을 한 번으로 묶습니다. */
 function statUnits(choices, kind) {
   const units = new Map();
-  choices.forEach(({ cells }, i) => {
+  choices.forEach(({ cells, type }, i) => {
     const key = kind === '상점' ? `${cells['판 번호']} ${cells['위치']}` : i;
-    if (!units.has(key)) units.set(key, { act: Number(String(cells['위치']).split('-')[0]), offered: new Set(), picked: new Set(), gains: new Map(), cells });
+    if (!units.has(key)) units.set(key, { act: Number(String(cells['위치']).split('-')[0]), type, offered: new Set(), picked: new Set(), gains: new Map(), cells });
     const unit = units.get(key);
     const offered = String(cells['선택지']).split(' / ').map(text => text.replace(/ -?\d+\.\d%$/, ''));
     const text = String(cells['고른 것']);
@@ -118,7 +140,7 @@ function aiShops(choices) {
   const visits = statUnits(choices.filter(choice => choice.kind === '상점'), '상점');
   const row = (title, bought) => {
     const rate = found => found.length ? `${Math.round(found.filter(bought).length / found.length * 100)}% (${found.filter(bought).length}/${found.length})` : '';
-    return [title, ...[1, 2, 3].map(act => rate(visits.filter(visit => visit.act === act))), rate(visits)];
+    return [title, ...STAT_ACTS.map(part => rate(visits.filter(visit => inAct(part, visit.act, visit.type)))), rate(visits)];
   };
   return [
     row('물건을 산 비율', visit => [...visit.picked].some(option => option !== SHOP_REMOVAL)),
@@ -129,27 +151,29 @@ function aiShops(choices) {
 function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
-    for (const { act, offered, picked, gains, cells } of statUnits(choices.filter(choice => choice.kind === kind), kind)) {
+    for (const { act, type, offered, picked, gains, cells } of statUnits(choices.filter(choice => choice.kind === kind), kind)) {
       // 할 수 있는 것이 하나뿐이던 휴식은 고른 것이 아니므로 비율에서 뺍니다.
       if (kind === '휴식' && offered.size < 2) continue;
       for (const option of offered) {
-        if (!all.has(option)) all.set(option, { option, shown: {}, taken: {}, gains: [], runs: new Map() });
+        if (!all.has(option)) all.set(option, { option, shown: STAT_ACTS.map(() => 0), taken: STAT_ACTS.map(() => 0), gains: [], runs: new Map() });
         const item = all.get(option);
-        item.shown[act] = (item.shown[act] || 0) + 1;
+        const add = counts => STAT_ACTS.forEach((part, i) => { if (inAct(part, act, type)) counts[i]++; });
+        add(item.shown);
         if (!picked.has(option)) continue;
-        item.taken[act] = (item.taken[act] || 0) + 1;
+        add(item.taken);
         if (gains.has(option)) item.gains.push(gains.get(option));
         if (['승리', '패배'].includes(cells['결과'])) item.runs.set(cells['판 번호'], cells['결과'] === '승리');
       }
     }
-    const sum = counts => Object.values(counts).reduce((a, b) => a + b, 0);
+    // 1막을 종류별로 나눈 열은 합계에 이미 있으므로 더하지 않습니다.
+    const sum = counts => counts.reduce((total, count, i) => STAT_ACTS[i].type ? total : total + count, 0);
     const rate = (taken, shown) => shown ? `${Math.round(taken / shown * 100)}% (${taken}/${shown})` : '';
     // 한두 번 나온 것이 맨 위로 오지 않도록, 적게 나온 것은 순서를 낮춰 잡습니다.
     const rank = item => (sum(item.taken) + 1) / (sum(item.shown) + 3);
     return [...all.values()].sort((a, b) => rank(b) - rank(a) || sum(b.shown) - sum(a.shown)).map(item => {
       const [taken, shown] = [sum(item.taken), sum(item.shown)];
       const wins = [...item.runs.values()];
-      return [item.option, ...[1, 2, 3].map(act => rate(item.taken[act] || 0, item.shown[act] || 0)), taken / shown, taken, shown,
+      return [item.option, ...STAT_ACTS.map((part, i) => rate(item.taken[i], item.shown[i])), shown ? taken / shown : '', taken, shown,
         item.gains.length ? item.gains.reduce((a, b) => a + b, 0) / item.gains.length : '', wins.length ? wins.filter(Boolean).length / wins.length : ''];
     });
   });
@@ -180,9 +204,9 @@ function aiStatsTab(name, width) {
   sheet.getRange(3, 1, 1, VISIT_COLUMNS.length).setValues([VISIT_COLUMNS]).setBackground('#eeeeee');
   VISIT_COLUMNS.forEach((column, i) => {
     if (i) sheet.getRange(4, 1 + i, VISIT_PLACES.length, 1).setNumberFormat('0.0');
-    sheet.setColumnWidth(1 + i, i ? 85 : 150);
+    sheet.setColumnWidth(1 + i, i ? 115 : 150);
   });
-  sheet.getRange(4 + VISIT_PLACES.length, 2, 1, 3).setNumberFormat('0');
+  sheet.getRange(4 + VISIT_PLACES.length, 2, 1, STAT_ACTS.length).setNumberFormat('0');
   sheet.getRange(SHOP_ROW, 1, 1, SHOP_COLUMNS.length).setFontWeight('bold').setBackground('#eeeeee');
   sheet.getRange(SHOP_ROW + 1, 2, 2, SHOP_COLUMNS.length - 1).setNumberFormat('@');
   sheet.setColumnWidth(STAT_START - 1, 30);
@@ -191,8 +215,7 @@ function aiStatsTab(name, width) {
     sheet.getRange(2, start).setValue(label).setBackground('#d9ead3');
     sheet.getRange(3, start, 1, STAT_COLUMNS.length).setValues([STAT_COLUMNS]).setBackground('#eeeeee');
     STAT_COLUMNS.forEach((column, i) => {
-      const format = i < 4 ? '@' : i === 7 ? '0.00%' : i === 5 || i === 6 ? '0' : '0%';
-      sheet.getRange(4, start + i, sheet.getMaxRows() - 3, 1).setNumberFormat(format);
+      sheet.getRange(4, start + i, sheet.getMaxRows() - 3, 1).setNumberFormat(STAT_FORMATS[i]);
       sheet.setColumnWidth(start + i, STAT_WIDTHS[i]);
     });
     if (b < STAT_KINDS.length - 1) sheet.setColumnWidth(start + STAT_COLUMNS.length, 30);

@@ -1,13 +1,4 @@
-/**
- * '구분' 탭의 조건을 읽어서 '시트1'의 구분 열을 자동으로 채웁니다.
- *
- * 조건 쓰는 법 (카드 이름과 효과 글에서 찾습니다)
- *   중독과 관련된 카드일 것      -> "중독"이 있으면
- *   단도, 표창                   -> 둘 중 하나라도 있으면
- *   방어도 + 뽑                  -> 둘 다 있으면
- *   (비워 두면 구분 이름으로 찾습니다)
- * 여러 구분에 맞으면 "독, 드로우"처럼 모두 적습니다.
- */
+/** 보조 모드가 보낸 선택 기록을 받아 판마다 탭 하나로 정리합니다. AI가 한 판은 AiRuns 파일이 맡습니다. */
 /* ───────────── 여기만 고치면 됩니다 ─────────────
  * 고친 뒤 저장(Ctrl+S)하고 시트를 새로고침하면, 이미 있는 선택 기록 탭도 새 모양으로 다시 만들어집니다.
  * 앞으로 자동으로 들어올 기록에도 적용하려면: 배포 > 배포 관리 > 연필 > 버전 '새 버전' > 배포 (주소는 그대로)
@@ -26,7 +17,7 @@ const FOLD_COLUMNS = ['승률변화', '현재 승률', '고른 뒤 승률', '최
 const LOG_COLUMNS = [
   '번호', '챕터', '번째', '위치', '종류', '선택지', '승률변화', '최선', '내 선택', '최선과 차이',
   '현재 승률', '고른 뒤 승률', 'AI가 고를 비율', '체력', '골드', '덱',
-  // 더 쓸 수 있는 열: '고른 쪽', '구분', '효과', '최대 체력', '유물 수', '승천'
+  // 더 쓸 수 있는 열: '고른 쪽', '효과', '최대 체력', '유물 수', '승천'
 ];
 // 오른쪽에 챕터별 합계를 붙일지 (true / false)
 const LOG_CHAPTER_SUMMARY = true;
@@ -36,76 +27,16 @@ const SHARE_LOG = false;
 const SHARE_LIMIT = 1000;
 /* ──────────────────────────────────────────── */
 const RAW_SHEET = '_선택기록 원본';
-const CARD_SHEET = '시트1';
-const RULE_SHEET = '구분';
-const HEADER_ROW = 2;
+// 게임이 쓰는 1막 이름
+const ACT1_TYPES = ['UNDERDOCKS', 'OVERGROWTH'];
 // 보조 모드(sheet-link.txt)와 같은 값이어야 합니다. 다른 사람에게 보여주지 마세요.
 const KEY = '여기에-열쇠-값';
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('슬더스2').addItem('구분 다시 채우기', 'fillKinds').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addItem('기록 이름 바꾸기', 'renameSender')
+  SpreadsheetApp.getUi().createMenu('슬더스2').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addItem('기록 이름 바꾸기', 'renameSender')
     .addItem('기록 전체 초기화', 'resetRuns').addToUi();
   restoreAiTabs();
   rebuildLogs(false);
-}
-
-function onEdit(e) {
-  const name = e.range.getSheet().getName();
-  if (name === CARD_SHEET || name === RULE_SHEET) fillKinds();
-}
-
-function fillKinds() {
-  const book = SpreadsheetApp.getActive();
-  const sheet = book.getSheetByName(CARD_SHEET);
-  const ruleSheet = book.getSheetByName(RULE_SHEET);
-  if (!sheet || !ruleSheet) throw new Error(`'${CARD_SHEET}' 또는 '${RULE_SHEET}' 탭이 없습니다.`);
-
-  const count = sheet.getLastRow() - HEADER_ROW;
-  if (count < 1) return;
-  const header = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(v => v.trim());
-  const nameCol = header.indexOf('카드');
-  const textCol = header.indexOf('효과');
-  const kindCol = header.indexOf('구분');
-  if (nameCol < 0 || textCol < 0 || kindCol < 0) throw new Error(`${HEADER_ROW}행에 카드, 효과, 구분 제목이 필요합니다.`);
-
-  const rules = readRules(ruleSheet.getDataRange().getDisplayValues());
-  const rows = sheet.getRange(HEADER_ROW + 1, 1, count, header.length).getDisplayValues();
-  const kinds = rows.map(row => {
-    if (row[0].trim() === '예시') return [row[kindCol]];
-    if (!row[nameCol].trim()) return [''];
-    return [kindsOf(row[nameCol] + ' ' + row[textCol], rules)];
-  });
-  if (kinds.some((kind, i) => kind[0] !== rows[i][kindCol])) {
-    sheet.getRange(HEADER_ROW + 1, kindCol + 1, count, 1).setValues(kinds);
-  }
-}
-
-function readRules(values) {
-  const header = values[0].map(v => v.trim());
-  const conditionCol = header.indexOf('조건');
-  const kindCol = header.indexOf('구분');
-  if (conditionCol < 0 || kindCol < 0) throw new Error(`'${RULE_SHEET}' 탭 1행에 조건, 구분 제목이 필요합니다.`);
-  return values.slice(1)
-    .map(row => ({ kind: row[kindCol].trim(), any: parseCondition(row[conditionCol].trim() || row[kindCol]) }))
-    .filter(rule => rule.kind && rule.any.length);
-}
-
-/** 조건 글 -> [[모두 있어야 하는 단어들], ...] (바깥 목록은 하나만 맞아도 됨) */
-function parseCondition(text) {
-  const core = text.trim()
-    .replace(/[.。]\s*$/, '')
-    .replace(/\s*카드(?:일\s*것|인\s*것|여야\s*함|이면|임|만)?$/, '')
-    .replace(/(?:와|과|에|이랑|랑)?\s*관련(?:된|한|\s*있는|이\s*있는)?$/, '')
-    .replace(/(?:을|를)?\s*(?:포함(?:된|한|하는|되는)|주는|얻는|쓰는|거는|부여하는)$/, '')
-    .replace(/(?:이|가)?\s+(?:있는|들어간|들어가는)$/, '');
-  return core.split(/\s*(?:,|\/|\s또는\s|\s혹은\s)\s*/)
-    .map(part => part.split('+').map(word => word.replace(/["'“”‘’]/g, '').trim()).filter(String))
-    .filter(words => words.length);
-}
-
-function kindsOf(text, rules) {
-  const found = rules.filter(rule => rule.any.some(words => words.every(word => text.includes(word)))).map(rule => rule.kind);
-  return [...new Set(found)].join(', ');
 }
 
 /** 배포 주소를 브라우저로 열었을 때 보이는 확인용 글 */
@@ -113,7 +44,7 @@ function doGet() {
   return ContentService.createTextOutput('연결 준비됨');
 }
 
-/** 보조 모드가 보낸 점수를 시트에 한 번에 적습니다. 1줄째는 KEY, 다음 줄부터 캐릭터/카드/효과/기준/넣은 뒤 (탭으로 구분) */
+/** 보조 모드가 보낸 선택 기록을 받습니다. 1줄째는 SHARE 또는 LOG와 KEY, 다음 줄부터 기록 */
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
@@ -125,20 +56,12 @@ function doPost(e) {
       return ContentService.createTextOutput('OK ' + saveRuns(lines, true));
     }
     if (KEY === '여기에-열쇠-값') return ContentService.createTextOutput('ERR 앱스크립트의 KEY를 먼저 바꿔 주세요');
-    const [mode, key, run] = first.split('\t');
-    if (mode === 'DECK' && key === KEY) {
-      lock.waitLock(20000);
-      return ContentService.createTextOutput('OK ' + writeDeck(lines.map(line => line.split('\t')), run));
-    }
+    const [mode, key] = first.split('\t');
     if (mode === 'LOG' && key === KEY) {
       lock.waitLock(20000);
       return ContentService.createTextOutput('OK ' + saveRuns(lines, false));
     }
-    if (first !== KEY) return ContentService.createTextOutput('ERR 열쇠 값이 다릅니다');
-    lock.waitLock(20000);
-    const count = writeScores(lines.map(line => line.split('\t')));
-    fillKinds();
-    return ContentService.createTextOutput('OK ' + count);
+    return ContentService.createTextOutput(mode === 'LOG' ? 'ERR 열쇠 값이 다릅니다' : 'ERR 이제 선택 기록만 받습니다');
   } catch (error) {
     return ContentService.createTextOutput('ERR ' + error.message);
   } finally {
@@ -167,66 +90,9 @@ function checkShared(lines) {
   if (run.ai !== true && !known.has(id) && known.size >= SHARE_LIMIT) throw new Error('공유 기록이 가득 찼습니다.');
   const info = { id, pc, character: clean(run.character, 30), time: clean(run.time, 20), ascension: Number(run.ascension) || 0 };
   if (run.ai === true) info.ai = true;
+  if (ACT1_TYPES.includes(run.act1)) info.act1 = run.act1;
   if (['승리', '패배', '중단'].includes(run.result)) Object.assign(info, { result: run.result, endFloor: Number(run.endFloor) || 0, endTime: clean(run.endTime, 20) });
   return [JSON.stringify(info), names.join('\t'), ...rows];
-}
-
-/** 같은 캐릭터+카드 줄은 고치고, 없는 카드는 아래에 추가합니다. 다른 줄과 다른 열은 그대로 둡니다. */
-function writeScores(items) {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(CARD_SHEET);
-  const header = sheet.getRange(HEADER_ROW, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(v => v.trim());
-  for (const title of ['기준 승률', '넣은 뒤 승률']) {
-    if (!header.includes(title)) {
-      header.push(title);
-      sheet.getRange(HEADER_ROW, header.length, 1, 1).setValues([[title]]);
-    }
-  }
-  const col = {};
-  for (const title of ['캐릭터', '카드', '효과', '승률변화', '기준 승률', '넣은 뒤 승률']) {
-    col[title] = header.indexOf(title);
-    if (col[title] < 0) throw new Error(`${HEADER_ROW}행에 '${title}' 제목이 필요합니다.`);
-  }
-
-  const first = HEADER_ROW + 1;
-  const old = Math.max(sheet.getLastRow() - HEADER_ROW, 0);
-  const rows = [];
-  if (old > 0) {
-    const range = sheet.getRange(first, 1, old, header.length);
-    const values = range.getValues();
-    range.getFormulas().forEach((line, i) => rows.push(line.map((formula, j) => formula || values[i][j])));
-  }
-  while (rows.length && rows[rows.length - 1].every(v => v === '')) rows.pop();
-
-  const keyOf = (character, card) => character + '\t' + card;
-  const at = new Map();
-  rows.forEach((row, i) => {
-    if (String(row[0]).trim() !== '예시') at.set(keyOf(row[col['캐릭터']], row[col['카드']]), i);
-  });
-  const letter = index => String.fromCharCode(65 + index);
-  for (const [character, card, effect, before, after] of items) {
-    let i = at.get(keyOf(character, card));
-    if (i === undefined) {
-      i = rows.push(header.map(() => '')) - 1;
-      at.set(keyOf(character, card), i);
-    }
-    const scored = before !== '' && after !== '';
-    rows[i][col['캐릭터']] = character;
-    rows[i][col['카드']] = card;
-    rows[i][col['효과']] = effect;
-    rows[i][col['기준 승률']] = scored ? Number(before) : '';
-    rows[i][col['넣은 뒤 승률']] = scored ? Number(after) : '';
-    rows[i][col['승률변화']] = scored ? `=${letter(col['넣은 뒤 승률'])}${first + i}-${letter(col['기준 승률'])}${first + i}` : '';
-  }
-  if (!rows.length) return 0;
-
-  const missing = first + rows.length - 1 - sheet.getMaxRows();
-  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing);
-  for (const title of Object.keys(col)) {
-    const range = sheet.getRange(first, col[title] + 1, rows.length, 1);
-    if (title.includes('승률')) range.setNumberFormat('0.00%');
-    range.setValues(rows.map(row => [row[col[title]]]));
-  }
-  return items.length;
 }
 
 /** 보조 모드가 보낸 한 판의 기록을 숨긴 원본 탭에 보관하고, 그 판의 탭을 만듭니다. 1줄 판 정보(JSON), 2줄 열 이름, 3줄부터 값 */
@@ -394,8 +260,6 @@ function drawLog(book, lines) {
     range[item.no] = range[item.no] || [i + 2, i + 2];
     range[item.no][1] = i + 2;
   });
-  const ruleSheet = book.getSheetByName(RULE_SHEET);
-  const rules = LOG_COLUMNS.includes('구분') && ruleSheet ? readRules(ruleSheet.getDataRange().getDisplayValues()) : [];
   const best = {};
   for (const item of items) if (item.win !== '') best[item.no] = Math.max(best[item.no] ?? -1, Number(item.win));
 
@@ -411,7 +275,6 @@ function drawLog(book, lines) {
     '층': item => number(item.floor),
     '종류': item => item.kind,
     '선택지': item => item.option,
-    '구분': item => kindsOf(`${item.option} ${item.effect || ''}`, rules),
     '효과': item => item.effect || '',
     '승률변화': (item, r) => item.win === '' ? '' : now && after ? `=${after}${r}-${now}${r}` : item.win - item.base,
     '최선': (item, r, top) => item.win === '' ? '' : after ? `=IF(${after}${r}=${top},"★","")` : Number(item.win) === best[item.no] ? '★' : '',
@@ -517,28 +380,4 @@ function tidyLook(sheet, height, width) {
     const longest = Math.max(...texts.map(row => pixels(row[c])));
     sheet.setColumnWidth(c + 1, longest ? Math.min(360, Math.max(50, longest + 20)) : 30);
   }
-}
-/** 고른 판의 덱에 한 장씩 넣어본 결과를 새 탭에 적습니다. 실행할 때마다 탭을 하나 만들고, 있던 탭은 건드리지 않습니다. */
-function writeDeck(items, run) {
-  if (!items.length) throw new Error('받은 점수가 없습니다.');
-  const book = SpreadsheetApp.getActive();
-  const ruleSheet = book.getSheetByName(RULE_SHEET);
-  const rules = ruleSheet ? readRules(ruleSheet.getDataRange().getDisplayValues()) : [];
-  const header = ['', '캐릭터', '카드', '효과', '구분', '승률변화', '기준 승률', '넣은 뒤 승률'];
-  const rows = items.map(([character, card, effect, before, after], i) => {
-    const scored = before !== '' && after !== '';
-    return ['', character, card, effect, kindsOf(card + ' ' + effect, rules),
-      scored ? `=H${i + 2}-G${i + 2}` : '', scored ? Number(before) : '', scored ? Number(after) : ''];
-  });
-
-  const base = `${items[0][0]} ${run || Utilities.formatDate(new Date(), 'Asia/Seoul', 'yy-MM-dd HH.mm')}`;
-  let name = base;
-  for (let n = 2; book.getSheetByName(name); n++) name = `${base} (${n})`;
-  const sheet = book.insertSheet(name, book.getNumSheets());
-  const missing = rows.length + 1 - sheet.getMaxRows();
-  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing);
-  sheet.getRange(2, 6, rows.length, 3).setNumberFormat('0.00%');
-  sheet.getRange(1, 1, rows.length + 1, header.length).setValues([header, ...rows]);
-  sheet.setFrozenRows(1);
-  return items.length;
 }
