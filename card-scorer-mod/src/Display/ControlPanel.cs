@@ -57,6 +57,12 @@ public static partial class Entry
 		box.AddChild(Switch("자동 다음 판", () => autoRun, ToggleAutoRun, () => !off));
 		box.AddChild(Switch("움직임 최소화", () => lessMotion, ToggleLessMotion, () => !off));
 		box.AddChild(Switch("기록하고 시트로 보내기", () => !off, Toggle, () => true));
+		box.AddChild(Text("자동 다음 판을 켰을 때의 속도", 18, new Color("c8c8d0")));
+		box.AddChild(Stepper(0, value => $"게임 속도:  {value}배"));
+		box.AddChild(Stepper(1, value => $"대기 속도 (전투):  {value}배"));
+		box.AddChild(Stepper(2, value => $"대기 속도 (비전투):  {value}배"));
+		box.AddChild(Stepper(3, value => $"딜레이 (전투):  {value}ms"));
+		box.AddChild(Stepper(4, value => $"딜레이 (비전투):  {value}ms"));
 		panelNote = Text("", 18, new Color("c8c8d0"));
 		box.AddChild(panelNote);
 
@@ -94,6 +100,22 @@ public static partial class Entry
 
 	private static Button Switch(string name, Func<bool> on, Action press, Func<bool> enabled) =>
 		PanelButton(50, press, () => (name + (on() ? ":  켜짐" : ":  꺼짐"), on() ? OnColor : OffColor, enabled()));
+
+	private static HBoxContainer Stepper(int which, Func<float, string> value)
+	{
+		var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+		row.AddThemeConstantOverride("separation", 8);
+		Button lower = PanelButton(44, () => ChangeSpeed(which, -1), () => ("−", OffColor, CanChange(which, -1)));
+		Button middle = PanelButton(44, () => { }, () => (value(speeds[which]), OwnSpeed ? OnColor : OffColor, true));
+		Button raise = PanelButton(44, () => ChangeSpeed(which, 1), () => ("+", OffColor, CanChange(which, 1)));
+		lower.CustomMinimumSize = raise.CustomMinimumSize = new Vector2(56f, 44f);
+		middle.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+		middle.MouseFilter = Control.MouseFilterEnum.Ignore;
+		row.AddChild(lower);
+		row.AddChild(middle);
+		row.AddChild(raise);
+		return row;
+	}
 
 	private static Button PanelButton(float height, Action press, Func<(string, Color, bool)> look)
 	{
