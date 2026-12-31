@@ -47,6 +47,14 @@ function refreshAiStats(name) {
   const won = tally('승리');
   const over = won + tally('패배');
   const title = `${results.length}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')} · 진행 중 ${results.length - over - tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`;
+  const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : '';
+  const summary = AI_BLOCKS.map((_, block) => {
+    const here = choices.filter(choice => choice.block === block);
+    const numbers = column => here.map(choice => choice.cells[column]).filter(value => value !== '');
+    const gaps = numbers('최선과 차이');
+    return [here.length, gaps.length ? gaps.filter(gap => gap === 0).length / gaps.length : '', mean(gaps), mean(numbers('승률변화'))];
+  });
+  source.getRange(3, 2, AI_SUMMARY.length, AI_BLOCKS.length).setValues(AI_SUMMARY.map((_, i) => summary.map(values => values[i])));
   source.getRange(1, 1).setValue(title + (results.length > AI_SHOWN ? ` (아래에는 최근 ${AI_SHOWN}판쯤만 보입니다)` : ''));
   sheet.getRange(1, 1).setValue(`AI가 고른 비율 (고른 횟수/나온 횟수) · ${title}`);
   sheet.getRange(1, 2).setNote(String(Date.now()));
@@ -61,7 +69,8 @@ function areAiStatsOld(name) {
 /** 한 판에서 통계에 쓰는 값만 짧게 모은 글. 백업 2열에 들어갑니다. */
 function aiSummary(lines) {
   const run = JSON.parse(lines[0]);
-  const choices = aiChoices(lines).map(({ cells }) => [cells['종류'], cells['위치'], cells['고른 것'], cells['선택지'].replace(/ -?\d+\.\d%(?= \/ |$)/g, ''), cells['승률변화'] === '' ? '' : Number(cells['승률변화'].toFixed(5))]);
+  const short = value => value === '' ? '' : Number(value.toFixed(5));
+  const choices = aiChoices(lines).map(({ block, cells }) => [cells['종류'], cells['위치'], cells['고른 것'], cells['선택지'].replace(/ -?\d+\.\d%(?= \/ |$)/g, ''), short(cells['승률변화']), short(cells['최선과 차이']), block]);
   const text = JSON.stringify({ result: run.result || '진행 중', act1: run.act1, choices });
   return text.length < 49000 ? text : ''; // 한 칸에는 5만 자까지만 들어갑니다.
 }
@@ -78,7 +87,7 @@ function readAiSummaries(name) {
       if (text === '') return console.warn('통계에서 뺀 판: ' + id);
       const run = JSON.parse(text);
       results.push(run.result);
-      for (const [kind, place, picked, offered, gain] of run.choices) choices.push({ kind, type: run.act1, cells: { '판 번호': id, '결과': run.result, '위치': place, '고른 것': picked, '선택지': offered, '승률변화': gain } });
+      for (const [kind, place, picked, offered, gain, gap, block] of run.choices) choices.push({ kind, block, type: run.act1, cells: { '판 번호': id, '결과': run.result, '위치': place, '고른 것': picked, '선택지': offered, '승률변화': gain, '최선과 차이': gap } });
     });
   }
   return { choices, results };
