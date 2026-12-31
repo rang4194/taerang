@@ -10,12 +10,12 @@ const AI_NAMES = { '네크로바인더': '네크', '아이언클래드': '아이
 const AI_BACKUP = '_AI기록 원본';
 const AI_CHUNK = 40000;
 const AI_BLOCKS = ['지도 선택', '미지 선택', '카드 선택', '상인 선택', '그 외 (휴식·보물·보상)'];
-const AI_COLUMNS = ['판', '결과', '위치', '종류', '고른 것', '최선', '최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율', '선택지', '가진 카드', '유물', '포션', '판 번호'];
+const AI_COLUMNS = ['판', '결과', '위치', '종류', '고른 것', '최선', '최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율', '선택지', '가진 카드', '유물', '포션', 'PC', '판 번호'];
 // 가진 것은 카드 선택과 상인 선택에만 보여줍니다.
 const AI_HELD = ['가진 카드', '유물', '포션'];
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭은 다음 기록이 올 때 백업으로 새로 그립니다.
 const AI_LAYOUT = 'AI 구성 2';
-const AI_WIDTHS = { '판': 120, '결과': 50, '위치': 110, '종류': 80, '고른 것': 150, '최선': 150, '최선과 차이': 95, '승률변화': 95, '현재 승률': 95, 'AI가 고를 비율': 95, '선택지': 260, '가진 카드': 360, '유물': 200, '포션': 150, '판 번호': 60 };
+const AI_WIDTHS = { '판': 120, '결과': 50, '위치': 110, '종류': 80, '고른 것': 150, '최선': 150, '최선과 차이': 95, '승률변화': 95, '현재 승률': 95, 'AI가 고를 비율': 95, '선택지': 260, '가진 카드': 360, '유물': 200, '포션': 150, 'PC': 100, '판 번호': 60 };
 const AI_NUMBERS = ['최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율'];
 const AI_FIRST_ROW = 6;
 // 탭 하나에 쌓을 판의 최대 개수
@@ -237,6 +237,13 @@ function writeAiTab(name, runs) {
   }
 }
 
+/** 어느 PC에서 온 판인지. '기록 이름 바꾸기'로 정한 이름이 있으면 그 이름입니다. */
+const AI_SENDERS = new Map();
+function aiSender(pc) {
+  if (!AI_SENDERS.has(pc)) AI_SENDERS.set(pc, shownName(pc)); // 판마다 다시 찾으면 느립니다.
+  return AI_SENDERS.get(pc);
+}
+
 /** 한 판의 기록을 선택 하나당 한 줄로 줄입니다. */
 function aiChoices(lines) {
   const run = JSON.parse(lines[0]);
@@ -275,6 +282,7 @@ function aiChoices(lines) {
         '유물': first.relicNames,
         '포션': first.potionNames,
         '선택지': options.map(item => item.win === '' ? item.option : `${item.option} ${percent(item.win)}`).join(' / '),
+        'PC': aiSender(run.pc),
         '판 번호': run.id,
       },
     };

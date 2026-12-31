@@ -3,8 +3,8 @@
  * 값은 AI 기록과 같이 오고 같은 백업에 들어가므로, 탭을 지워도 되살아납니다. 같은 판이 다시 오면 그 판의 줄만 바꿉니다.
  */
 const FIGHT_KIND = '전투';
-const FIGHT_COLUMNS = ['판', '결과', '위치', '적', '턴', '잃은 체력', '남은 체력', '최대 체력', '쓴 포션', '쓴 카드', '판 번호'];
-const FIGHT_WIDTHS = [120, 60, 110, 170, 50, 75, 75, 75, 180, 520, 60];
+const FIGHT_COLUMNS = ['판', '결과', '위치', '적', '턴', '잃은 체력', '남은 체력', '최대 체력', '쓴 포션', '쓴 카드', 'PC', '판 번호'];
+const FIGHT_WIDTHS = [120, 60, 110, 170, 50, 75, 75, 75, 180, 520, 100, 60];
 const FIGHT_NUMBERS = ['턴', '잃은 체력', '남은 체력', '최대 체력'];
 const FIGHT_FIRST_ROW = 3;
 
@@ -32,7 +32,7 @@ function aiFights(lines) {
   const number = value => value === undefined || value === '' ? '' : Number(value);
   return items.filter(item => item.kind === FIGHT_KIND).map(item => [
     run.time, run.result || '진행 중', `${item.chapter}-${item.room} ${item.place}`.trim(), item.option,
-    number(item.turns), number(item.hpLost), number(item.hp), number(item.maxHp), item.potions || '', item.cards || '', run.id,
+    number(item.turns), number(item.hpLost), number(item.hp), number(item.maxHp), item.potions || '', item.cards || '', aiSender(run.pc), run.id,
   ]);
 }
 
