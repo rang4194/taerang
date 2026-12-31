@@ -53,6 +53,11 @@ function saveAiRuns(runs) {
     // 탭이 지워졌으면 백업에 있는 판까지 모두 다시 적습니다.
     if (!findAiTab(name)) all = all || groupAiRuns(readAiBackup());
     writeAiTab(name, findAiTab(name) ? group : all.get(name));
+    try {
+      saveAiFights(name, group);
+    } catch (error) {
+      console.warn('전투 탭을 적지 못했습니다: ' + error); // 백업에는 이미 저장됐습니다.
+    }
   }
   return runs.reduce((sum, lines) => sum + lines.length - 2, 0);
 }
@@ -100,7 +105,10 @@ function readAiBackup() {
 
 /** 시트를 열 때 지워진 AI 탭을 백업에서 되살립니다. */
 function restoreAiTabs() {
-  for (const [name, runs] of groupAiRuns(readAiBackup())) if (!findAiTab(name)) writeAiTab(name, runs);
+  for (const [name, runs] of groupAiRuns(readAiBackup())) {
+    if (!findAiTab(name)) writeAiTab(name, runs);
+    if (!findFightTab(name)) writeAiFights(name, runs);
+  }
 }
 
 /** AI 탭은 A1 메모로 알아봅니다. 탭 이름을 바꿔도 찾습니다. */
@@ -211,6 +219,7 @@ function aiChoices(lines) {
   markChapters(items);
   const choices = new Map();
   for (const item of items) {
+    if (item.kind === FIGHT_KIND) continue; // 전투는 전투 탭에 따로 적습니다. (AiFights)
     if (!choices.has(item.no)) choices.set(item.no, []);
     choices.get(item.no).push(item);
   }

@@ -72,6 +72,7 @@ public static partial class Entry
 		Safely(() => GuardShops(harmony, Mine));
 		Safely(() => AddWins(harmony, Mine));
 		Safely(() => GuardAiPlay(harmony, Mine));
+		Safely(() => WatchFights(harmony, Mine));
 		Safely(() => harmony.Patch(typeof(MegaCrit.Sts2.Core.Saves.SaveManager).GetMethod("SavePrefsFile", Any)!, prefix: Mine(nameof(BeforePrefsSaved)), postfix: Mine(nameof(AfterPrefsSaved))));
 		GD.Print("CardScorer: choice log ready");
 	}
@@ -374,7 +375,8 @@ public static partial class Entry
 	private static string LogPath(string seed) => Path.Combine(OutDir, "선택기록", $"choices-{seed}.tsv");
 
 	// The sheet script reads values by these names, so new ones can be added without breaking older scripts.
-	private const string Columns = "no\tfloor\tkind\toption\tbase\twin\tpicked\tshare\tby\thp\tmaxHp\tgold\tdeck\trelics\tid\teffect\tplace";
+	// The last four belong to a fight (FightLog.cs). Choices leave them out.
+	private const string Columns = "no\tfloor\tkind\toption\tbase\twin\tpicked\tshare\tby\thp\tmaxHp\tgold\tdeck\trelics\tid\teffect\tplace\tturns\thpLost\tpotions\tcards";
 
 	// What the option says it does. The event screen has already filled in the numbers.
 	private static string EffectOf(Option o)
@@ -424,22 +426,31 @@ public static partial class Entry
 		File.WriteAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(true));
 	}
 
+	private static void StartLog(string path, bool byAi, string seed, string character, int ascension, string act1)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		if (!File.Exists(path)) File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
+		{
+			["id"] = byAi ? "AI-" + seed : seed, ["ai"] = byAi, ["pc"] = SenderName(), ["character"] = CharacterName(character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = ascension, ["act1"] = act1
+		}) + "\n" + Columns + "\n", new UTF8Encoding(true));
+		else UpdateColumns(path);
+	}
+
+	private static int NextNumber(string path) => File.ReadLines(path).Skip(2).Select(l => l.Split((char)9)[0]).Distinct().Count() + 1;
+
+	private static void AppendLog(string path, IEnumerable<string> lines) => File.AppendAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
+
 	private static void Write(Choice c, HashSet<int> taken, bool byAi)
 	{
 		if (byAi && !aiLog) return;
 		string path = byAi ? AiPath(c.Seed) : LogPath(c.Seed);
-		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-		if (!File.Exists(path)) File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
-		{
-			["id"] = byAi ? "AI-" + c.Seed : c.Seed, ["ai"] = byAi, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension, ["act1"] = c.Act1
-		}) + "\n" + Columns + "\n", new UTF8Encoding(true));
-		else UpdateColumns(path);
-		int number = File.ReadLines(path).Skip(2).Select(l => l.Split((char)9)[0]).Distinct().Count() + 1;
+		StartLog(path, byAi, c.Seed, c.Character, c.Ascension, c.Act1);
+		int number = NextNumber(path);
 		static string Number(float value) => ((double)value).ToString("0.00000", CultureInfo.InvariantCulture);
 		var lines = c.Options.Select((o, i) => string.Join("\t", number, c.Floor, c.Kind, o.Name, Number(c.Base), o.Win is { } win && float.IsFinite(win) ? Number(win) : "",
 			taken.Contains(i) ? "1" : "", Number(o.Share), byAi ? "AI" : "나", c.Hp, c.MaxHp, c.Gold, c.Deck, c.Relics,
 			o.Card?.Id.Entry ?? "", EffectOf(o), c.Place));
-		File.AppendAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
+		AppendLog(path, lines);
 		if (byAi)
 		{
 			AddToBatch(c.Seed);
@@ -482,6 +493,7 @@ public static partial class Entry
 		Safely(() => AutoRunTick(time));
 		if (time < nextLogCheck) return;
 		nextLogCheck = time + 250;
+		Safely(() => FightTick(time));
 		if (!toldShared && Shared && RunManager.Instance is { IsInProgress: true })
 		{
 			toldShared = true;

@@ -78,9 +78,9 @@ function checkShared(lines) {
   const id = `공유:${pc}:${clean(run.id, 30)}`;
   const names = lines[1].split('\t');
   for (const name of ['no', 'floor', 'kind', 'option', 'base', 'win', 'picked']) if (!names.includes(name)) throw new Error(`기록에 ${name} 값이 없습니다.`);
-  const texts = ['kind', 'option', 'by', 'id', 'effect', 'place'];
+  const texts = ['kind', 'option', 'by', 'id', 'effect', 'place', 'potions', 'cards'];
   const rows = lines.slice(2).map(line => line.split('\t').slice(0, names.length).map((value, i) => {
-    if (texts.includes(names[i])) return clean(value, 300);
+    if (texts.includes(names[i])) return clean(value, names[i] === 'cards' ? 2000 : 300);
     if (value === '' && !['no', 'floor'].includes(names[i])) return '';
     if (!/^-?\d{1,6}(\.\d{1,6})?$/.test(value)) throw new Error('숫자가 아닌 값이 있습니다.');
     return value;
