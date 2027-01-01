@@ -8,6 +8,8 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Saves.Managers;
+using MegaCrit.Sts2.Core.Settings;
 
 namespace CardScorer;
 
@@ -19,16 +21,19 @@ public static partial class Entry
 	private static readonly float[] GameSpeeds = { 1f, 1.5f, 2f, 2.5f, 3f, 4f, 5f, 6f, 7f, 8f };
 	private static readonly float[] WaitSpeeds = { 1f, 2f, 5f, 10f, 20f, 50f, 100f };
 	private static readonly float[] Delays = { 0f, 10f, 20f, 30f, 50f, 100f, 200f, 300f, 500f, 1000f };
+	private static readonly float[] OffOn = { 0f, 1f };
 
 	// AIow never goes below this by itself, and looks at the game only this often.
 	private const int AiowMinMs = 50;
 	// An odd number, so the mod recognises its own value when the game hands it back later.
 	private const int FastFps = 121;
+	private const int Skip = 5;
 
-	// Game speed, wait speed in and out of combat, delay in and out of combat.
-	private static readonly float[] speeds = { 8f, 100f, 20f, 0f, 0f };
+	// Game speed, wait speed in and out of combat, delay in and out of combat, skip the game's own waits (1 or 0).
+	private static readonly float[] speeds = { 8f, 100f, 20f, 0f, 0f, 1f };
 
 	private static bool fastFrames;
+	private static FastModeType? fastModeBefore;
 	private static DisplayServer.VSyncMode vsyncBefore;
 	private static object? dwellOn;
 	private static long dwellSince;
@@ -55,6 +60,7 @@ public static partial class Entry
 		last.priority = Priority.Last;
 		harmony.Patch(wait, prefix: first);
 		harmony.Patch(wait, prefix: last);
+		harmony.Patch(typeof(PrefsSaveManager).GetMethod("SavePrefs")!, prefix: mine(nameof(SaveOwnMode)), finalizer: mine(nameof(SavedOwnMode)));
 	}
 
 	private static void UseSpeed(ref float speed)
@@ -124,14 +130,46 @@ public static partial class Entry
 		if (Engine.MaxFps == FastFps) Engine.MaxFps = SaveManager.Instance.SettingsSave.FpsLimit;
 	}
 
-	private static float[] Choices(int which) => which == 0 ? GameSpeeds : which < 3 ? WaitSpeeds : Delays;
+	// The game has a mode without its own waits (cards moving, exhausting, monsters acting) that its settings do not
+	// offer. It is only held in memory while the auto next run is on.
+	private static void SkipTick()
+	{
+		if (!SaveManager.Instance.IsPrefsLoaded) return;
+		PrefsSave prefs = SaveManager.Instance.PrefsSave;
+		if (OwnSpeed && speeds[Skip] > 0f)
+		{
+			if (prefs.FastMode == FastModeType.Instant) return;
+			fastModeBefore = prefs.FastMode;
+			prefs.FastMode = FastModeType.Instant;
+		}
+		else if (fastModeBefore is { } before)
+		{
+			if (prefs.FastMode == FastModeType.Instant) prefs.FastMode = before;
+			fastModeBefore = null;
+		}
+	}
 
+	// The settings file always gets the player's own mode.
+	private static void SaveOwnMode(PrefsSaveManager __instance, ref bool __state)
+	{
+		if (fastModeBefore is not { } before || __instance.Prefs is not { FastMode: FastModeType.Instant } prefs) return;
+		prefs.FastMode = before;
+		__state = true;
+	}
+
+	private static void SavedOwnMode(PrefsSaveManager __instance, bool __state)
+	{
+		if (__state) __instance.Prefs.FastMode = FastModeType.Instant;
+	}
+
+	private static float[] Choices(int which) => which == 0 ? GameSpeeds : which < 3 ? WaitSpeeds : which == Skip ? OffOn : Delays;
 	private static void LoadSpeeds()
 	{
 		if (!File.Exists(SpeedPath)) return;
 		string[] parts = File.ReadAllText(SpeedPath).Trim().Split((char)9);
-		if (parts.Length != speeds.Length) return;
-		for (int i = 0; i < speeds.Length; i++)
+		// Files from before the skip have one value less.
+		if (parts.Length < Skip) return;
+		for (int i = 0; i < Math.Min(parts.Length, speeds.Length); i++)
 			if (float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && Choices(i).Contains(value)) speeds[i] = value;
 	}
 
