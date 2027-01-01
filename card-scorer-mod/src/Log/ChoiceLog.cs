@@ -340,7 +340,7 @@ public static partial class Entry
 		if (!toldShared && Shared && RunManager.Instance is { IsInProgress: true })
 		{
 			toldShared = true;
-			Say("선택 기록이 모드 제작자의 시트로 전송돼요. (끄기: Ctrl+Alt+F8)", 12);
+			Say("선택 기록이 모드 제작자의 시트로 전송돼요. (끄기: F8 창의 기록하고 시트로 보내기)", 12);
 		}
 		if (picking != null)
 		{
