@@ -4,24 +4,20 @@ using MegaCrit.Sts2.Core.Nodes.Rooms;
 
 namespace CardScorer;
 
-// Less motion (Ctrl+Alt+F3): hides what moves in combat, the background, the effects and the bodies of the characters.
+// Less motion: hides what moves in combat, the background, the effects and the bodies of the characters.
 // Hidden nodes keep running, so nothing the game waits for changes. Health, intents, cards and everything that can be
-// clicked stay visible. The auto next run switches it on and off along with itself; the key changes only this.
+// clicked stay visible. The auto next run switches it on and off along with itself; its button changes only this.
 public static partial class Entry
 {
 	private const ulong HideMs = 100;
 
 	private static readonly Dictionary<ulong, CanvasItem> hiddenNodes = new();
-	private static bool lessMotion, hiding, motionKeyWasDown;
+	private static bool lessMotion, hiding;
 	private static Viewport.Msaa msaaBefore;
 	private static ulong nextHide;
 
 	private static void MotionTick(ulong time)
 	{
-		bool down = Input.IsKeyPressed(Key.F3) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Alt) && !Input.IsKeyPressed(Key.Shift);
-		if (down && !motionKeyWasDown && !off) ToggleLessMotion();
-		motionKeyWasDown = down;
-
 		bool on = lessMotion && !off;
 		if (on != hiding) SwitchHiding(on);
 		if (!on || time < nextHide) return;
@@ -37,7 +33,7 @@ public static partial class Entry
 	private static void ToggleLessMotion()
 	{
 		lessMotion = !lessMotion;
-		Say(lessMotion ? "움직임 최소화 켜짐: 전투 배경·이펙트·캐릭터를 숨겨요. (Ctrl+Alt+F3: 끄기)" : "움직임 최소화 꺼짐", 6);
+		Say(lessMotion ? "움직임 최소화 켜짐: 전투 배경·이펙트·캐릭터를 숨겨요. (F8 창에서 다시 보기)" : "움직임 최소화 꺼짐", 6);
 	}
 
 	private static void SwitchHiding(bool on)

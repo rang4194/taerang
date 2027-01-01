@@ -4,7 +4,7 @@ using Godot;
 
 namespace CardScorer;
 
-// Control panel (F8): the same switches as the hotkeys, as buttons. Drag it anywhere by its background.
+// Control panel (F8): every switch of the mod, as buttons. Drag it anywhere by its background.
 // The buttons never take the keyboard focus, so the game's own keys keep working while it is open.
 public static partial class Entry
 {
@@ -55,9 +55,9 @@ public static partial class Entry
 			: RunReady ? ("▶  AI 자동 수집 시작", OnColor, true) : ("▶  판을 시작하면 누를 수 있어요", OffColor, false)));
 		box.AddChild(Switch("AI 플레이", () => AiWanted, () => ToggleAiPlay(), () => !off && (AiWanted || RunReady)));
 		box.AddChild(Switch("자동 다음 판", () => autoRun, ToggleAutoRun, () => !off));
-		box.AddChild(Switch("움직임 최소화", () => lessMotion, ToggleLessMotion, () => !off));
+		box.AddChild(PanelButton(50, ToggleLessMotion, () => (lessMotion ? "움직임 최소화:  켜짐 (눌러서 다시 보기)" : "움직임 최소화:  꺼짐", lessMotion ? OnColor : OffColor, !off)));
 		box.AddChild(Switch("기록하고 시트로 보내기", () => !off, Toggle, () => true));
-		box.AddChild(Text("자동 다음 판을 켰을 때의 속도", 18, new Color("c8c8d0")));
+		box.AddChild(Switch("아래 속도 설정", () => speedOn, ToggleSpeed, () => !off));
 		box.AddChild(Stepper(0, value => $"게임 속도:  {value}배"));
 		box.AddChild(Stepper(1, value => $"대기 속도 (전투):  {value}배"));
 		box.AddChild(Stepper(2, value => $"대기 속도 (비전투):  {value}배"));
@@ -158,6 +158,7 @@ public static partial class Entry
 	{
 		if (!autoRun) ToggleAutoRun();
 		if (!lessMotion) ToggleLessMotion();
+		if (!speedOn) ToggleSpeed();
 		if (!AiWanted) SwitchAiOn();
 		Say("AI 자동 수집 시작: 판이 끝나면 새 판을 이어서 해요. (F8: 버튼 창)", 6);
 	}
@@ -166,6 +167,6 @@ public static partial class Entry
 	{
 		if (autoRun) ToggleAutoRun();
 		if (AiWanted) ToggleAiPlay();
-		Say("AI 자동 수집을 멈췄어요. 이제 직접 플레이할 수 있어요.", 6);
+		Say("AI 자동 수집을 멈췄어요. 이제 직접 플레이할 수 있어요." + (speedOn ? " 속도 설정은 켜져 있어요. (F8에서 끄기)" : ""), 6);
 	}
 }
