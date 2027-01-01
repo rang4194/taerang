@@ -63,6 +63,8 @@ public static partial class Entry
 		box.AddChild(Stepper(2, value => $"대기 속도 (비전투):  {value}배"));
 		box.AddChild(Stepper(3, value => $"딜레이 (전투):  {value}ms"));
 		box.AddChild(Stepper(4, value => $"딜레이 (비전투):  {value}ms"));
+		box.AddChild(PanelButton(44, () => ChangeSpeed(Skip, speeds[Skip] > 0f ? -1 : 1), () =>
+			("카드 연출 기다림 없애기:  " + (speeds[Skip] > 0f ? "켜짐" : "꺼짐"), OwnSpeed && speeds[Skip] > 0f ? OnColor : OffColor, true)));
 		panelNote = Text("", 18, new Color("c8c8d0"));
 		box.AddChild(panelNote);
 
