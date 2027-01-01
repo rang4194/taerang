@@ -13,9 +13,9 @@ using MegaCrit.Sts2.Core.Settings;
 
 namespace CardScorer;
 
-// Speed of the auto next run: while it is on, the speeds set in the F8 panel are used. They only take the place of
-// the settings of AIow and SpeedX as those are read. Nothing is written there, so switching the auto next run off
-// brings their settings back.
+// Own speeds: while their switch in the F8 panel is on, the speeds set there are used, with or without the auto next
+// run. They only take the place of the settings of AIow and SpeedX as those are read. Nothing is written there, so
+// switching them off brings their settings back. Like the other switches, off when the game starts.
 public static partial class Entry
 {
 	private static readonly float[] GameSpeeds = { 1f, 1.5f, 2f, 2.5f, 3f, 4f, 5f, 6f, 7f, 8f };
@@ -32,6 +32,7 @@ public static partial class Entry
 	// Game speed, wait speed in and out of combat, delay in and out of combat, skip the game's own waits (1 or 0).
 	private static readonly float[] speeds = { 8f, 100f, 20f, 0f, 0f, 1f };
 
+	private static bool speedOn;
 	private static bool fastFrames;
 	private static FastModeType? fastModeBefore;
 	private static DisplayServer.VSyncMode vsyncBefore;
@@ -39,7 +40,7 @@ public static partial class Entry
 	private static long dwellSince;
 	[ThreadStatic] private static float askedWait;
 
-	private static bool OwnSpeed => autoRun && !off;
+	private static bool OwnSpeed => speedOn && !off;
 
 	private static bool InFight => CombatManager.Instance is { IsInProgress: true };
 
@@ -131,7 +132,7 @@ public static partial class Entry
 	}
 
 	// The game has a mode without its own waits (cards moving, exhausting, monsters acting) that its settings do not
-	// offer. It is only held in memory while the auto next run is on.
+	// offer. It is only held in memory while the own speeds are on.
 	private static void SkipTick()
 	{
 		if (!SaveManager.Instance.IsPrefsLoaded) return;
@@ -160,6 +161,12 @@ public static partial class Entry
 	private static void SavedOwnMode(PrefsSaveManager __instance, bool __state)
 	{
 		if (__state) __instance.Prefs.FastMode = FastModeType.Instant;
+	}
+
+	private static void ToggleSpeed()
+	{
+		speedOn = !speedOn;
+		Say(speedOn ? "속도 설정 켜짐: F8 창의 속도를 써요." : "속도 설정 꺼짐: AIow와 SpeedX의 원래 속도로 돌아가요.", 5);
 	}
 
 	private static float[] Choices(int which) => which == 0 ? GameSpeeds : which < 3 ? WaitSpeeds : which == Skip ? OffOn : Delays;

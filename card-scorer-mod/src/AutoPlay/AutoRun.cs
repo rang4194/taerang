@@ -10,7 +10,7 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace CardScorer;
 
-// Auto run (Ctrl+Shift+F3, off at start): when a run that AIow's AI was playing ends, the result screen is clicked through,
+// Auto run (off at start): when a run that AIow's AI was playing ends, the result screen is clicked through,
 // a new standard run with the same character and ascension is started, and the AI play is switched on again.
 // It presses the game's own buttons, one a second. A run the user was playing, or an AI switched off by hand, is left alone.
 public static partial class Entry
@@ -41,7 +41,7 @@ public static partial class Entry
 	{
 		autoRun = lessMotion = !autoRun;
 		restarting = wakeAi = false;
-		Say(autoRun ? "자동 다음 판과 움직임 최소화 켜짐: 판이 끝나면 새 판을 시작해요. (Ctrl+Alt+F3: 움직임 다시 보기)" : "자동 다음 판과 움직임 최소화 꺼짐 (Ctrl+Shift+F3: 켜기)", 6);
+		Say(autoRun ? "자동 다음 판과 움직임 최소화 켜짐: 판이 끝나면 새 판을 시작해요. (F8 창에서 따로 바꾸기)" : "자동 다음 판과 움직임 최소화 꺼짐", 6);
 	}
 
 	private static bool AiWanted => liveSession != null && !(bool)Get(liveSession, "disposed")! && (bool)Get(Get(liveSession, "auto")!, "AiWanted")!;
@@ -146,7 +146,7 @@ public static partial class Entry
 		if (time - restartSince > GiveUpMs)
 		{
 			wakeAi = false;
-			Say("새 판에서 AI를 켜지 못했어요. F5를 눌러 주세요.", 30);
+			Say("새 판에서 AI를 켜지 못했어요. F8 창에서 AI 플레이를 켜 주세요.", 30);
 			return;
 		}
 		SwitchAiOn();

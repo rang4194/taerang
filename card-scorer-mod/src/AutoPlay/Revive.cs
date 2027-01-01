@@ -49,7 +49,7 @@ public static partial class Entry
 		reviveAt = 0;
 		revivedAt = time;
 		GD.Print("CardScorer: AI play switched on again");
-		Say("AI가 스스로 꺼져서 다시 켰어요. (끄려면 F5)", 6);
+		Say("AI가 스스로 꺼져서 다시 켰어요. (끄기: F8 창의 AI 플레이)", 6);
 	}
 
 	private static object? CallSession(string method) => liveSession!.GetType().GetMethod(method, Any, Type.EmptyTypes)!.Invoke(liveSession, null);
