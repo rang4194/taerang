@@ -119,6 +119,31 @@ function findNoted(title, note) {
   return isMine(sheet) ? sheet : book.getSheets().find(isMine) || null;
 }
 
+// 캐릭터마다 AI 탭을 놓는 순서. 탭 이름 뒤에 붙는 말입니다.
+const AI_ORDER = ['통계', '', '전투'];
+
+/** 보이는 AI 탭들을 놓을 순서대로 돌려줍니다. */
+function aiTabsInOrder(book) {
+  const tabs = new Map(book.getSheets().filter(sheet => !sheet.isSheetHidden()).map(sheet => [sheet.getName(), sheet]));
+  return aiNames().flatMap(name => AI_ORDER.map(end => tabs.get(name + end))).filter(Boolean);
+}
+
+/** AI 탭들을 캐릭터끼리 모아 맨 앞에 둡니다. 이미 순서가 맞으면 아무것도 하지 않습니다. */
+function orderAiTabs() {
+  const book = SpreadsheetApp.getActive();
+  const tabs = aiTabsInOrder(book);
+  if (tabs.every((tab, i) => tab.getIndex() === i + 1)) return;
+  SpreadsheetApp.flush();
+  const open = book.getActiveSheet();
+  tabs.forEach((tab, i) => {
+    if (tab.getIndex() === i + 1) return;
+    book.setActiveSheet(tab);
+    book.moveActiveSheet(i + 1);
+  });
+  book.setActiveSheet(open);
+  SpreadsheetApp.flush();
+}
+
 /** 비어 있는 탭을 만들거나 찾습니다. 같은 이름으로 직접 만든 탭에 내용이 있으면 건드리지 않습니다. */
 function emptyTab(name, place) {
   const book = SpreadsheetApp.getActive();

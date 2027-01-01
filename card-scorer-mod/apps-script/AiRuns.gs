@@ -84,6 +84,11 @@ function writeAiTabs(name, runs) {
   } catch (error) {
     console.warn('통계를 만들지 못했습니다: ' + error);
   }
+  try {
+    orderAiTabs();
+  } catch (error) {
+    console.warn('AI 탭을 정렬하지 못했습니다: ' + error); // 순서만의 문제라 기록은 그대로 둡니다.
+  }
 }
 
 function groupAiRuns(runs) {

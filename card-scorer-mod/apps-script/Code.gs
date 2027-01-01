@@ -39,6 +39,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('슬더스2').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addItem('기록 이름 바꾸기', 'renameSender')
     .addItem('기록 전체 초기화', 'resetRuns').addToUi();
   restoreAiTabs();
+  orderAiTabs();
   rebuildLogs(false);
 }
 
@@ -239,9 +240,9 @@ function resultRows(items) {
     });
 }
 
-/** 새 판 탭 자리: 'ai…통계' 탭 바로 다음. 통계 탭이 없으면 첫 탭 바로 옆. */
+/** 새 판 탭 자리: AI 탭들 바로 다음. AI 탭이 없으면 첫 탭 바로 옆. */
 function newRunPlace(book) {
-  return Math.max(1, ...book.getSheets().filter(tab => /^ai.*통계( \(\d+\))?$/.test(tab.getName())).map(tab => tab.getIndex()));
+  return Math.max(1, ...aiTabsInOrder(book).map(tab => tab.getIndex()));
 }
 
 function drawLog(book, lines) {
