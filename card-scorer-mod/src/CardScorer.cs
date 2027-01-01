@@ -12,10 +12,8 @@ namespace CardScorer;
 
 // Writes down the win rate AIow computed for every choice of a run and sends it to a Google Sheet (ChoiceLog.cs).
 // A run is sent by itself after each floor and when it ends, the AI's runs every three minutes (AiLog.cs).
-// F8: opens a panel with a button for each of the switches below (ControlPanel.cs).
-// Ctrl+Shift+F3: starts the next run by itself when a run played by the AI ends, off or on (AutoRun.cs).
-// Ctrl+Alt+F3: hides what moves in combat, or shows it again (LessMotion.cs).
-// Ctrl+Alt+F8: turns the whole mod off or on again. It starts on every time the game starts.
+// F8 is the only key. It opens a panel (ControlPanel.cs) with a button for everything that can be switched: the AI play,
+// the auto next run (AutoRun.cs), less motion (LessMotion.cs), the speeds (Speed.cs) and the whole mod, which starts on.
 // It only reads AIow's values. It never clicks a choice; only the auto run presses menu buttons, between runs.
 [ModInitializer("Initialize")]
 public static partial class Entry
@@ -26,7 +24,7 @@ public static partial class Entry
 
 	private static Assembly? aiow;
 	private static ulong hideAt;
-	private static bool keyWasDown, autoKeyWasDown;
+	private static bool keyWasDown;
 	private static bool off;
 	private static Task<string>? sending;
 	private static CanvasLayer? layer;
@@ -56,12 +54,8 @@ public static partial class Entry
 			bool down = Input.IsKeyPressed(Key.F8);
 			bool pressed = down && !keyWasDown;
 			keyWasDown = down;
-			bool ctrl = Input.IsKeyPressed(Key.Ctrl), alt = Input.IsKeyPressed(Key.Alt);
-			if (pressed && ctrl && alt) Toggle();
-			Safely(() => PanelTick(Time.GetTicksMsec(), pressed && !ctrl && !alt && !Input.IsKeyPressed(Key.Shift)));
-			bool autoDown = Input.IsKeyPressed(Key.F3) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift);
-			if (autoDown && !autoKeyWasDown && !off) ToggleAutoRun();
-			autoKeyWasDown = autoDown;
+			bool plain = !Input.IsKeyPressed(Key.Ctrl) && !Input.IsKeyPressed(Key.Alt) && !Input.IsKeyPressed(Key.Shift);
+			Safely(() => PanelTick(Time.GetTicksMsec(), pressed && plain));
 			if (sending is { IsCompleted: true } done)
 			{
 				sending = null;
@@ -93,7 +87,7 @@ public static partial class Entry
 			picking = null;
 			picked.Clear();
 		}
-		Say(off ? "보조 모드 꺼짐 (Ctrl+Alt+F8: 켜기)" : "보조 모드 켜짐", 5);
+		Say(off ? "보조 모드 꺼짐 (켜기: F8 창의 기록하고 시트로 보내기)" : "보조 모드 켜짐", 5);
 	}
 
 	// Documents\CardScorer, unless a link file already sits in the folder the first version used.
