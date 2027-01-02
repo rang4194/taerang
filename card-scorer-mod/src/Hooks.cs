@@ -40,6 +40,7 @@ public static partial class Entry
 		Safely(() => GuardAiPlay(harmony, Mine));
 		Safely(() => SetSpeeds(harmony, Mine));
 		Safely(() => WatchFights(harmony, Mine));
+		Safely(() => WatchUndo(harmony, Mine));
 		GD.Print("CardScorer: choice log ready");
 		Say("Card Scorer 준비됨 (F8: 버튼 창)", 8);
 	}

@@ -99,6 +99,9 @@ public static partial class Entry
 
 	private static Type AiowType(string name) => aiow!.GetType(name, throwOnError: true)!;
 
+	// AIow 0.1.3 takes one of five languages where it took "is it Korean" before.
+	private static object Korean => aiow!.GetType("Sts2AiMod.UiLang") is { } languages ? Enum.Parse(languages, "Ko") : true;
+
 	private static object? Get(object target, string name)
 	{
 		Type type = target.GetType();
