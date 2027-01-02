@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Godot;
@@ -12,10 +11,9 @@ using MegaCrit.Sts2.Core.Modding;
 namespace CardScorer;
 
 // Writes down the win rate AIow computed for every choice of a run and sends it to a Google Sheet (ChoiceLog.cs).
-// Shift+Alt+F8: sends the choice log of the current run now. It is also sent by itself after each floor and when the run ends.
-// Ctrl+Shift+F8: turns the separate log of the AI's own choices off or on again (AiLog.cs).
-// Ctrl+Shift+F3: starts the next run by itself when a run played by the AI ends, off or on (AutoRun.cs).
-// Ctrl+Alt+F8: turns the whole mod off or on again. It starts on every time the game starts.
+// A run is sent by itself after each floor and when it ends, the AI's runs every three minutes (AiLog.cs).
+// F8 is the only key. It opens a panel (ControlPanel.cs) with a button for everything that can be switched: the AI play,
+// the auto next run (AutoRun.cs), less motion (LessMotion.cs), the speeds (Speed.cs) and the whole mod, which starts on.
 // It only reads AIow's values. It never clicks a choice; only the auto run presses menu buttons, between runs.
 [ModInitializer("Initialize")]
 public static partial class Entry
@@ -26,7 +24,7 @@ public static partial class Entry
 
 	private static Assembly? aiow;
 	private static ulong hideAt;
-	private static bool keyWasDown, autoKeyWasDown;
+	private static bool keyWasDown;
 	private static bool off;
 	private static Task<string>? sending;
 	private static CanvasLayer? layer;
@@ -50,23 +48,19 @@ public static partial class Entry
 		try
 		{
 			LogTick();
-			Safely(() => CollectTick(Time.GetTicksMsec()));
+			Safely(() => MotionTick(Time.GetTicksMsec()));
+			Safely(FramesTick);
+			Safely(SkipTick);
 			bool down = Input.IsKeyPressed(Key.F8);
 			bool pressed = down && !keyWasDown;
 			keyWasDown = down;
-			if (pressed && Input.IsKeyPressed(Key.Alt))
-			{
-				if (Input.IsKeyPressed(Key.Ctrl)) Toggle();
-				else if (!off && sending == null && Input.IsKeyPressed(Key.Shift)) SendNow();
-			}
-			else if (pressed && !off && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift)) ToggleAiLog();
-			bool autoDown = Input.IsKeyPressed(Key.F3) && Input.IsKeyPressed(Key.Ctrl) && Input.IsKeyPressed(Key.Shift);
-			if (autoDown && !autoKeyWasDown && !off) ToggleAutoRun();
-			autoKeyWasDown = autoDown;
+			bool plain = !Input.IsKeyPressed(Key.Ctrl) && !Input.IsKeyPressed(Key.Alt) && !Input.IsKeyPressed(Key.Shift);
+			Safely(() => PanelTick(Time.GetTicksMsec(), pressed && plain));
 			if (sending is { IsCompleted: true } done)
 			{
 				sending = null;
 				BatchAnswered(done.IsCompletedSuccessfully);
+				lastSent = DateTime.Now.ToString("HH:mm") + (done.IsCompletedSuccessfully ? " 성공" : " 실패 (나중에 다시 보내요)");
 				if (!done.IsCompletedSuccessfully) Say("시트 전송 실패: " + done.Exception!.GetBaseException().Message, 15);
 				else if (!quiet) Say(done.Result, 15);
 				quiet = false;
@@ -93,7 +87,7 @@ public static partial class Entry
 			picking = null;
 			picked.Clear();
 		}
-		Say(off ? "보조 모드 꺼짐 (Ctrl+Alt+F8: 켜기)" : "보조 모드 켜짐", 5);
+		Say(off ? "보조 모드 꺼짐 (켜기: F8 창의 기록하고 시트로 보내기)" : "보조 모드 켜짐", 5);
 	}
 
 	// Documents\CardScorer, unless a link file already sits in the folder the first version used.
@@ -105,6 +99,9 @@ public static partial class Entry
 
 	private static Type AiowType(string name) => aiow!.GetType(name, throwOnError: true)!;
 
+	// AIow 0.1.3 takes one of five languages where it took "is it Korean" before.
+	private static object Korean => aiow!.GetType("Sts2AiMod.UiLang") is { } languages ? Enum.Parse(languages, "Ko") : true;
+
 	private static object? Get(object target, string name)
 	{
 		Type type = target.GetType();
@@ -115,24 +112,6 @@ public static partial class Entry
 	}
 
 	private static string Clean(string text) => Regex.Replace(Regex.Replace(text, @"\[img[^\]]*\].*?\[/img\]", "◆").StripBbCode(), @"\s+", " ").Trim();
-
-	private static (string Url, string Key)? Link()
-	{
-		string path = Path.Combine(OutDir, "sheet-link.txt");
-		string[] lines = File.Exists(path) ? File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray() : Array.Empty<string>();
-		return lines.Length >= 2 && lines[0].StartsWith("https://script.google.com/macros/s/", StringComparison.Ordinal) && lines[0].EndsWith("/exec", StringComparison.Ordinal) ? (lines[0], lines[1]) : null;
-	}
-
-	private static async Task<string> Post(string url, string text)
-	{
-		using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(90) };
-		using var content = new System.Net.Http.StringContent(text, Encoding.UTF8, "text/plain");
-		using var response = await client.PostAsync(url, content).ConfigureAwait(false);
-		string reply = (await response.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim();
-		if (reply.StartsWith("OK ", StringComparison.Ordinal)) return $"시트에 {reply[3..]}개 기입 완료.";
-		if (reply.StartsWith("ERR ", StringComparison.Ordinal)) throw new InvalidOperationException(reply[4..]);
-		throw new InvalidOperationException($"웹앱 응답이 이상해요 (HTTP {(int)response.StatusCode}). 배포 설정을 확인해 주세요.");
-	}
 
 	private static string CharacterName(string id) => id switch
 	{

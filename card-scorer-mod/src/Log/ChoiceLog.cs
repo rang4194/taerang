@@ -1,14 +1,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Threading.Tasks;
 using Godot;
-using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -28,9 +24,8 @@ public static partial class Entry
 	private const ulong SettleMs = 1500;
 
 	private sealed record Option(string Name, float? Win, float Share, bool Skip, object Handle, CardModel? Card, int Level, object? Enchantment);
-	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place, string Act1);
+	private sealed record Choice(object Root, string Kind, float Base, List<Option> Options, string Seed, string Character, int Floor, int Hp, int MaxHp, int Gold, int Deck, int Relics, int Ascension, string Mode, string Place, string Act1, Held Held);
 
-	private static bool hooked;
 	private static object? seenSession, seenScreen, seenResult, seenRequest, loggedRequest, heldRequest;
 	private static RunState? seenRun;
 	private static ulong heldSince;
@@ -43,45 +38,6 @@ public static partial class Entry
 	private static string? unsentSeed;
 	private static ulong nextLogCheck;
 	private static int unsentFloor;
-	private static bool quiet;
-	private static bool aiLog = true;
-
-	private static void Hook()
-	{
-		if (hooked) return;
-		aiow ??= AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "AIow");
-		if (aiow == null) return;
-		hooked = true;
-		var harmony = new Harmony("CardScorer.ChoiceLog");
-		HarmonyMethod Mine(string name) => new(typeof(Entry).GetMethod(name, Any)!);
-		Type session = AiowType("Sts2AiMod.ModEntry+Session");
-		harmony.Patch(session.GetMethod("RankedPanel", Any)!, postfix: Mine(nameof(AfterPanel)));
-		harmony.Patch(session.GetProperty("CardDropsAllowed", Any)!.GetGetMethod(true)!, postfix: Mine(nameof(AllowValues)));
-		harmony.Patch(session.GetProperty("MapBadgesAllowed", Any)!.GetGetMethod(true)!, postfix: Mine(nameof(AllowMapValues)));
-		harmony.Patch(session.GetMethod("MapHints", Any)!, prefix: Mine(nameof(BeforeMapHints)), finalizer: Mine(nameof(AfterMapHints)));
-		harmony.Patch(session.GetMethod("Idle", Any)!, postfix: Mine(nameof(StayAwake)));
-		Type overlay = AiowType("Sts2AiMod.HighlightOverlay");
-		foreach (string show in new[] { "ShowDrops", "UpdateDrops", "ShowMapBadges" }) harmony.Patch(overlay.GetMethod(show, Any)!, prefix: Mine(nameof(OnlyWithHints)));
-		harmony.Patch(session.GetMethod("Execute", Any)!, prefix: Mine(nameof(WaitForValues)));
-		harmony.Patch(AiowType("Sts2AiMod.HandleExec").GetMethod("Execute", Any)!, prefix: Mine(nameof(BeforeAiAction)), finalizer: Mine(nameof(AfterAiAction)));
-		harmony.Patch(session.GetMethod("Tick", Any)!, prefix: Mine(nameof(BeforeSessionTick)));
-		harmony.Patch(typeof(MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen.NGameOverScreen).GetMethod("_Ready", Any)!, postfix: Mine(nameof(AfterGameOver)));
-		harmony.Patch(typeof(NClickableControl).GetMethod("OnReleaseHandler", Any)!, prefix: Mine(nameof(BeforeClick)));
-		Safely(() => GuardRooms(harmony, Mine));
-		Safely(() => GuardGrids(harmony, Mine));
-		Safely(() => GuardShops(harmony, Mine));
-		Safely(() => AddWins(harmony, Mine));
-		Safely(() => GuardAiPlay(harmony, Mine));
-		Safely(() => harmony.Patch(typeof(MegaCrit.Sts2.Core.Saves.SaveManager).GetMethod("SavePrefsFile", Any)!, prefix: Mine(nameof(BeforePrefsSaved)), postfix: Mine(nameof(AfterPrefsSaved))));
-		GD.Print("CardScorer: choice log ready");
-	}
-
-	// A fault in the log must never reach AIow or the game.
-	private static void Safely(Action action)
-	{
-		try { action(); }
-		catch (Exception e) { GD.PushWarning("CardScorer log: " + (e is TargetInvocationException { InnerException: { } inner } ? inner : e)); }
-	}
 
 	private static void AfterPanel(object __instance, object[] __args) => Safely(() =>
 	{
@@ -161,7 +117,7 @@ public static partial class Entry
 	// Skipping Execute only postpones the AI's click: AIow asks again on its next poll.
 	private static bool WaitForValues(object __instance)
 	{
-		if (off || !aiLog) return true;
+		if (off) return true;
 		bool go = true;
 		Safely(() =>
 		{
@@ -331,14 +287,14 @@ public static partial class Entry
 			_ => "기타"
 		};
 		return new Choice(Get(seenScreen, "Root")!, kind, now, options, seenRun.Rng.StringSeed, me.Character.Id.Entry, seenRun.TotalFloor,
-			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun), seenRun.Acts[0].Id.Entry);
+			me.Creature.CurrentHp, me.Creature.MaxHp, me.Gold, me.Deck.Cards.Count(), me.Relics.Count(), seenRun.AscensionLevel, mode, PlaceName(seenRun), seenRun.Acts[0].Id.Entry, HeldBy(me));
 	}
 
 	private static string OptionName(object handle, object context, string screen)
 	{
 		Type text = AiowType("Sts2AiMod.ChoiceText");
-		if (screen == "Rest" && KindOf(handle) == "RestOption") return (string)text.GetMethod("RestName", Any)!.Invoke(null, new object?[] { handle, context, true, null })!;
-		return (string)text.GetMethod("Of", Any)!.Invoke(null, new[] { handle, context, true })!;
+		if (screen == "Rest" && KindOf(handle) == "RestOption") return (string)text.GetMethod("RestName", Any)!.Invoke(null, new object?[] { handle, context, Korean, null })!;
+		return (string)text.GetMethod("Of", Any)!.Invoke(null, new[] { handle, context, Korean })!;
 	}
 
 	private static float[] Softmax(float[] logits)
@@ -371,108 +327,6 @@ public static partial class Entry
 		if (taken.Count > 0) Write(choice, taken, pickedByAi);
 	}
 
-	private static string LogPath(string seed) => Path.Combine(OutDir, "선택기록", $"choices-{seed}.tsv");
-
-	// The sheet script reads values by these names, so new ones can be added without breaking older scripts.
-	private const string Columns = "no\tfloor\tkind\toption\tbase\twin\tpicked\tshare\tby\thp\tmaxHp\tgold\tdeck\trelics\tid\teffect\tplace";
-
-	// What the option says it does. The event screen has already filled in the numbers.
-	private static string EffectOf(Option o)
-	{
-		try
-		{
-			if (o.Card != null) return Clean(o.Card.GetDescriptionForPile(MegaCrit.Sts2.Core.Entities.Cards.PileType.None));
-			object? item = Get(o.Handle, "A");
-			if (item is MegaCrit.Sts2.Core.Entities.Merchant.MerchantRelicEntry relicEntry) item = relicEntry.Model;
-			if (item is MegaCrit.Sts2.Core.Entities.Merchant.MerchantPotionEntry potionEntry) item = potionEntry.Model;
-			return item switch
-			{
-				MegaCrit.Sts2.Core.Events.EventOption option => Clean(option.Description.GetFormattedText()) is { Length: > 0 } text ? text
-					: option.Relic != null ? Clean(option.Relic.DynamicEventDescription.GetFormattedText()) : "",
-				RelicModel relic => Clean(relic.DynamicDescription.GetFormattedText()),
-				PotionModel potion => Clean(potion.DynamicDescription.GetFormattedText()),
-				_ => ""
-			};
-		}
-		catch (Exception e)
-		{
-			GD.Print("CardScorer: no effect text: " + e.Message);
-			return "";
-		}
-	}
-
-	// The kind of map point the choice was made on, in the words AIow uses for map choices.
-	private static string PlaceName(RunState run) => run.CurrentMapPoint?.PointType switch
-	{
-		MapPointType.Monster => "적",
-		MapPointType.Elite => "엘리트",
-		MapPointType.Boss => "보스",
-		MapPointType.Shop => "상인",
-		MapPointType.RestSite => "휴식",
-		MapPointType.Treasure => "보물",
-		MapPointType.Unknown => "미지",
-		MapPointType.Ancient => "고대의 존재",
-		_ => ""
-	};
-
-	// Logs started by an older version get the new column names, so the values land under the right ones.
-	private static void UpdateColumns(string path)
-	{
-		string[] lines = File.ReadAllLines(path);
-		if (lines.Length < 2 || lines[1] == Columns) return;
-		lines[1] = Columns;
-		File.WriteAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(true));
-	}
-
-	private static void Write(Choice c, HashSet<int> taken, bool byAi)
-	{
-		if (byAi && !aiLog) return;
-		string path = byAi ? AiPath(c.Seed) : LogPath(c.Seed);
-		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-		if (!File.Exists(path)) File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
-		{
-			["id"] = byAi ? "AI-" + c.Seed : c.Seed, ["ai"] = byAi, ["pc"] = SenderName(), ["character"] = CharacterName(c.Character), ["time"] = DateTime.Now.ToString("yy-MM-dd HH.mm", CultureInfo.InvariantCulture), ["ascension"] = c.Ascension, ["act1"] = c.Act1
-		}) + "\n" + Columns + "\n", new UTF8Encoding(true));
-		else UpdateColumns(path);
-		int number = File.ReadLines(path).Skip(2).Select(l => l.Split((char)9)[0]).Distinct().Count() + 1;
-		static string Number(float value) => ((double)value).ToString("0.00000", CultureInfo.InvariantCulture);
-		var lines = c.Options.Select((o, i) => string.Join("\t", number, c.Floor, c.Kind, o.Name, Number(c.Base), o.Win is { } win && float.IsFinite(win) ? Number(win) : "",
-			taken.Contains(i) ? "1" : "", Number(o.Share), byAi ? "AI" : "나", c.Hp, c.MaxHp, c.Gold, c.Deck, c.Relics,
-			o.Card?.Id.Entry ?? "", EffectOf(o), c.Place));
-		File.AppendAllText(path, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
-		if (byAi)
-		{
-			AddToBatch(c.Seed);
-			return;
-		}
-		unsentSeed = c.Seed;
-		unsentFloor = c.Floor;
-	}
-
-	// Without a sheet-link.txt the log goes to the author's sheet. That sheet takes choice logs only, so no key is needed.
-	private const string SharedUrl = "https://script.google.com/macros/s/AKfycbxkWzri9j_6LCg7VkFjznLwOwPxCLHIuMw7n97zDyxqRr8FP5YtosxxlHYor7BobNGd/exec";
-	private static bool toldShared;
-
-	private static bool Shared => !File.Exists(Path.Combine(OutDir, "sheet-link.txt"));
-
-	// Line 3 of sheet-link.txt replaces the PC name. The shared sheet never gets the PC name, only the made-up one in 이름.txt.
-	private static string SenderName()
-	{
-		if (Shared)
-		{
-			string file = Path.Combine(OutDir, "이름.txt");
-			string? guest = File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) : null;
-			if (guest != null) return Clean(guest);
-			guest = "손님-" + Random.Shared.Next(100000, 1000000).ToString(CultureInfo.InvariantCulture);
-			Directory.CreateDirectory(OutDir);
-			File.WriteAllText(file, guest, new UTF8Encoding(true));
-			return guest;
-		}
-		string path = Path.Combine(OutDir, "sheet-link.txt");
-		string? own = File.Exists(path) ? File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l.Length > 0).ElementAtOrDefault(2) : null;
-		return Clean(own ?? System.Environment.MachineName);
-	}
-
 	private static void LogTick()
 	{
 		Hook();
@@ -482,10 +336,11 @@ public static partial class Entry
 		Safely(() => AutoRunTick(time));
 		if (time < nextLogCheck) return;
 		nextLogCheck = time + 250;
+		Safely(() => FightTick(time));
 		if (!toldShared && Shared && RunManager.Instance is { IsInProgress: true })
 		{
 			toldShared = true;
-			Say("선택 기록이 모드 제작자의 시트로 전송돼요. (끄기: Ctrl+Alt+F8)", 12);
+			Say("선택 기록이 모드 제작자의 시트로 전송돼요. (끄기: F8 창의 기록하고 시트로 보내기)", 12);
 		}
 		if (picking != null)
 		{
@@ -505,28 +360,5 @@ public static partial class Entry
 		// Each finished floor is sent without a message, so a crash loses little. The same run always fills the same tab.
 		bool running = RunManager.Instance is { IsInProgress: true };
 		if (!running || seenRun != null && seenRun.TotalFloor > unsentFloor && picking == null) SendLog(silent: running);
-	}
-
-	private static void SendLog(bool silent = false, string? over = null)
-	{
-		string? seed = over ?? unsentSeed ?? seenRun?.Rng.StringSeed;
-		if (unsentSeed == seed) unsentSeed = null;
-		if (seed == null || !File.Exists(LogPath(seed))) { Say("아직 기록된 선택이 없어요.", 6); return; }
-		(string Url, string Key)? own = Link();
-		if (own == null && !Shared) { Say("선택 기록을 저장했어요. sheet-link.txt의 주소와 열쇠를 확인해 주세요.", 8); return; }
-		if (!silent) Say("선택 기록을 시트로 보내는 중...", 0);
-		Send(own, File.ReadAllText(LogPath(seed)).Trim(), silent);
-	}
-
-	private static void Send((string Url, string Key)? own, string log, bool silent)
-	{
-		string url = own?.Url ?? SharedUrl;
-		string text = (own is { } link ? $"LOG\t{link.Key}\n" : "SHARE\n") + log;
-		quiet = silent;
-		sending = Task.Run(async () =>
-		{
-			try { return "선택 기록: " + await Post(url, text).ConfigureAwait(false); }
-			catch (InvalidOperationException e) when (e.Message.Contains("열쇠")) { throw new InvalidOperationException("앱스크립트를 새 코드로 다시 배포해 주세요. 기록은 PC에 남아 있어요."); }
-		});
 	}
 }

@@ -9,7 +9,7 @@ $refs = Get-ChildItem $data -Filter *.dll | Where-Object { $_.Name -match '^(Sys
 $out = Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Force $out | Out-Null
 $rsp = Join-Path $out 'build.rsp'
-(@('/noconfig', '/nostdlib+', '/target:library', '/langversion:latest', '/nullable:enable', '/optimize+', '/utf8output', '/codepage:65001', ('/out:"' + (Join-Path $out 'CardScorer.dll') + '"')) + $refs + (Get-ChildItem $PSScriptRoot -Filter *.cs | ForEach-Object { '"' + $_.FullName + '"' })) | Set-Content $rsp -Encoding UTF8
+(@('/noconfig', '/nostdlib+', '/target:library', '/langversion:latest', '/nullable:enable', '/optimize+', '/utf8output', '/codepage:65001', ('/out:"' + (Join-Path $out 'CardScorer.dll') + '"')) + $refs + (Get-ChildItem (Join-Path $PSScriptRoot 'src') -Recurse -Filter *.cs | ForEach-Object { '"' + $_.FullName + '"' })) | Set-Content $rsp -Encoding UTF8
 & $Dotnet $csc.FullName "@$rsp"
 $code = $LASTEXITCODE
 Remove-Item $rsp

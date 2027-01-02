@@ -1,6 +1,6 @@
 /**
  * 'ai사일런트통계' 탭: AI가 무엇을 먼저 고르는지 막별로 보여줍니다.
- * 비율은 (고른 횟수 / 나온 횟수)입니다. 새 기록이 올 때마다 통째로 다시 만들므로 이 탭에 직접 적은 내용은 지워집니다.
+ * 비율은 (고른 횟수 / 나온 횟수)입니다. 백업에 있는 모든 판으로, 판이 끝날 때마다 통째로 다시 만들므로 이 탭에 직접 적은 내용은 지워집니다.
  */
 const STAT_KINDS = [
   ['지도', '지도'], ['상점', '상점에서 산 것'], ['카드 제거', '지운 카드'], ['카드 보상', '카드 보상'], ['카드 강화', '카드 강화'], ['이벤트', '미지'], ['휴식', '휴식'],
@@ -16,24 +16,36 @@ const STAT_FORMATS = ['@', ...STAT_ACTS.map(() => '@'), '0%', '0', '0', '0.00%',
 // 맨 왼쪽 표: 막마다 평균 몇 번 갔는지. 그 막을 끝낸 판만 셉니다.
 const VISIT_COLUMNS = ['가는 곳', ...STAT_ACTS.map(part => part.title), '세 막 합계'];
 const VISIT_PLACES = ['적', '엘리트', '미지', '휴식', '상인', '보물'];
-const STAT_START = VISIT_COLUMNS.length + 2;
+// 그 옆 표: 막마다 카드 보상에서 본 카드를 집은 비율로 매긴 티어. 강화된 카드(+)도 같은 카드로 셉니다.
+const TIERS = [['S', 0.8, '#f4b6b6'], ['A', 0.6, '#f9d5a7'], ['B', 0.4, '#fff2b3'], ['C', 0.2, '#cfe8c9'], ['D', 0, '#d5dbe3']];
+const TIER_ACTS = [1, 2, 3];
+const TIER_COLUMNS = ['티어', '카드', '집은 비율', '집은/나온'];
+const TIER_WIDTHS = [50, 140, 80, 80];
+const TIER_FORMATS = ['@', '@', '0%', '@'];
+// 이보다 적게 나온 카드는 우연일 수 있어 티어를 매기지 않고 맨 아래에 둡니다.
+const TIER_MIN = 5;
+const TIER_SKIP = '넘기기';
+const TIER_START = VISIT_COLUMNS.length + 2;
+const STAT_START = TIER_START + TIER_ACTS.length * (TIER_COLUMNS.length + 1);
 // 그 아래 표: 상점에 들른 것 중 산 비율과 지운 비율
 const SHOP_COLUMNS = ['상점에서', ...STAT_ACTS.map(part => part.title), '전체'];
 const SHOP_ROW = 4 + VISIT_PLACES.length + 2;
 const SHOP_REMOVAL = '카드 제거';
+const TIER_ROW = SHOP_ROW + 4;
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭을 새로 그립니다.
-const STAT_LAYOUT = '통계 구성 4';
+const STAT_LAYOUT = '통계 구성 5';
+// 끝난 판이 없어도 이만큼 지났으면 다시 셉니다.
+const STAT_MINUTES = 10;
 
 function refreshAiStats(name) {
   const source = findAiTab(name);
   if (!source) return;
-  const choices = readAiRows(source);
-  const types = aiActTypes();
-  for (const choice of choices) choice.type = types.get(choice.cells['판 번호']);
-  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices)];
+  const { choices, results } = readAiSummaries(name);
+  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices), [''], ...tierGuide()];
+  const tiers = aiTiers(choices);
   const stats = aiStats(choices);
   const width = STAT_START - 1 + STAT_KINDS.length * (STAT_COLUMNS.length + 1) - 1;
-  const height = Math.max(visits.length, ...stats.map(rows => rows.length));
+  const height = Math.max(visits.length, ...[...tiers, ...stats].map(rows => rows.length));
   const sheet = aiStatsTab(name, width);
   const last = sheet.getLastRow();
   const missing = height + 3 - sheet.getMaxRows();
@@ -41,39 +53,62 @@ function refreshAiStats(name) {
   // 줄이 줄었을 때 예전 값이 남지 않도록 있던 줄까지 덮어씁니다.
   const grid = Array.from({ length: Math.max(height, last - 3) }, () => Array(width).fill(''));
   visits.forEach((row, r) => row.forEach((value, c) => { grid[r][c] = value; }));
+  tiers.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][TIER_START - 1 + b * (TIER_COLUMNS.length + 1) + c] = value; })));
   stats.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][STAT_START - 1 + b * (STAT_COLUMNS.length + 1) + c] = value; })));
   sheet.getRange(4, 1, grid.length, width).setValues(grid);
-  sheet.getRange(1, 1).setValue(`AI가 고른 비율 (고른 횟수/나온 횟수) · ${source.getRange(1, 1).getValue()}`);
+  const tally = result => results.filter(value => value === result).length;
+  const won = tally('승리');
+  const over = won + tally('패배');
+  const title = `${results.length}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')} · 진행 중 ${results.length - over - tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`;
+  const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : '';
+  const summary = AI_BLOCKS.map((_, block) => {
+    const here = choices.filter(choice => choice.block === block);
+    const numbers = column => here.map(choice => choice.cells[column]).filter(value => value !== '');
+    const gaps = numbers('최선과 차이');
+    return [here.length, gaps.length ? gaps.filter(gap => gap === 0).length / gaps.length : '', mean(gaps), mean(numbers('승률변화'))];
+  });
+  source.getRange(3, 2, AI_SUMMARY.length, AI_BLOCKS.length).setValues(AI_SUMMARY.map((_, i) => summary.map(values => values[i])));
+  source.getRange(1, 1).setValue(title + (results.length > AI_SHOWN ? ` (아래에는 최근 ${AI_SHOWN}판쯤만 보입니다)` : ''));
+  sheet.getRange(1, 1).setValue(`AI가 고른 비율 (고른 횟수/나온 횟수) · ${title}`);
+  sheet.getRange(1, 2).setNote(String(Date.now()));
 }
 
-/** 판 번호마다 1막 종류. AI 탭에는 없는 값이라 백업의 판 정보에서 읽습니다. */
-function aiActTypes() {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(AI_BACKUP);
-  if (!sheet || !sheet.getLastRow()) return new Map();
-  return new Map(sheet.getRange(1, 1, sheet.getLastRow(), 2).getValues().filter(row => row[0] !== '').map(([id, text]) => [id, JSON.parse(text.split('\n')[0]).act1]));
+/** 통계를 센 지 오래됐는지. 센 시각은 통계 탭 B1 메모에 있습니다. */
+function areAiStatsOld(name) {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(name + '통계');
+  return !sheet || Date.now() - Number(sheet.getRange(1, 2).getNote()) > STAT_MINUTES * 60000;
+}
+
+/** 한 판에서 통계에 쓰는 값만 짧게 모은 글. 백업 2열에 들어갑니다. */
+function aiSummary(lines) {
+  const run = JSON.parse(lines[0]);
+  const short = value => value === '' ? '' : Number(value.toFixed(5));
+  const choices = aiChoices(lines).map(({ block, cells }) => [cells['종류'], cells['위치'], cells['고른 것'], cells['선택지'].replace(/ -?\d+\.\d%(?= \/ |$)/g, ''), short(cells['승률변화']), short(cells['최선과 차이']), block]);
+  const text = JSON.stringify({ result: run.result || '진행 중', act1: run.act1, choices });
+  return text.length < 49000 ? text : ''; // 한 칸에는 5만 자까지만 들어갑니다.
+}
+
+/** 백업의 요약을 선택 하나당 한 묶음으로 읽습니다. */
+function readAiSummaries(name) {
+  const sheet = aiBackupTab(name);
+  const last = sheet ? sheet.getLastRow() : 0;
+  const choices = [];
+  const results = [];
+  for (let row = 1; row <= last; row += 200) {
+    sheet.getRange(row, 1, Math.min(200, last - row + 1), 2).getValues().forEach(([id, text]) => {
+      if (id === '') return;
+      if (text === '') return console.warn('통계에서 뺀 판: ' + id);
+      const run = JSON.parse(text);
+      results.push(run.result);
+      for (const [kind, place, picked, offered, gain, gap, block] of run.choices) choices.push({ kind, block, type: run.act1, cells: { '판 번호': id, '결과': run.result, '위치': place, '고른 것': picked, '선택지': offered, '승률변화': gain, '최선과 차이': gap } });
+    });
+  }
+  return { choices, results };
 }
 
 /** 그 막의 열에 들어갈 값인지 */
 function inAct(part, act, type) {
   return part.act === act && (!part.type || part.type === type);
-}
-
-/** AI 탭의 데이터를 선택 하나당 한 묶음으로 읽습니다. */
-function readAiRows(sheet) {
-  const count = sheet.getLastRow() - AI_FIRST_ROW + 1;
-  if (count < 1) return [];
-  const layout = aiLayout();
-  const end = layout[layout.length - 1];
-  const values = sheet.getRange(AI_FIRST_ROW, 1, count, end.start + end.columns.length - 1).getValues();
-  const kinds = ['지도', '이벤트', null, '상점', null];
-  const found = [];
-  layout.forEach((block, b) => {
-    for (const row of values) {
-      const cells = Object.fromEntries(block.columns.map((title, i) => [title, row[block.start - 1 + i]]));
-      if (cells['판 번호'] !== '') found.push({ kind: kinds[b] || cells['종류'], cells });
-    }
-  });
-  return found;
 }
 
 /** 막마다 어떤 칸에 평균 몇 번 갔는지 셉니다. */
@@ -148,6 +183,34 @@ function aiShops(choices) {
   ];
 }
 
+/** 막마다 카드 보상에서 본 카드의 [티어, 카드, 집은 비율, 집은/나온]. 많이 집는 순서입니다. */
+function aiTiers(choices) {
+  const units = statUnits(choices.filter(choice => choice.kind === '카드 보상'), '카드 보상');
+  return TIER_ACTS.map(act => {
+    const cards = new Map();
+    const names = options => new Set([...options].filter(option => option && option !== TIER_SKIP).map(option => option.replace(/\+\d*$/, '')));
+    for (const unit of units) {
+      if (unit.act !== act) continue;
+      const picked = names(unit.picked);
+      for (const name of names(unit.offered)) {
+        const card = cards.get(name) || { name, shown: 0, taken: 0 };
+        card.shown++;
+        if (picked.has(name)) card.taken++;
+        cards.set(name, card);
+      }
+    }
+    const rate = card => card.taken / card.shown;
+    const few = card => card.shown < TIER_MIN;
+    return [...cards.values()].sort((a, b) => few(a) - few(b) || rate(b) - rate(a) || b.shown - a.shown)
+      .map(card => [few(card) ? '-' : TIERS.find(([, from]) => rate(card) >= from)[0], card.name, rate(card), `${card.taken}/${card.shown}`]);
+  });
+}
+
+/** 티어를 나누는 기준을 적은 작은 표 */
+function tierGuide() {
+  return [['티어 기준', '집은 비율'], ...TIERS.map(([tier, from]) => [tier, from ? `${from * 100}% 이상` : '그 아래']), ['-', `${TIER_MIN}번 미만 나옴`]];
+}
+
 function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
@@ -194,7 +257,7 @@ function aiStatsTab(name, width) {
     title = `${base} (${n})`;
     sheet = book.getSheetByName(title);
   }
-  if (!sheet) sheet = book.insertSheet(title, 1);
+  if (!sheet) sheet = addTab(title, 1);
 
   if (width > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
   sheet.getRange(1, 1, sheet.getMaxRows(), width).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
@@ -209,7 +272,21 @@ function aiStatsTab(name, width) {
   sheet.getRange(4 + VISIT_PLACES.length, 2, 1, STAT_ACTS.length).setNumberFormat('0');
   sheet.getRange(SHOP_ROW, 1, 1, SHOP_COLUMNS.length).setFontWeight('bold').setBackground('#eeeeee');
   sheet.getRange(SHOP_ROW + 1, 2, 2, SHOP_COLUMNS.length - 1).setNumberFormat('@');
-  sheet.setColumnWidth(STAT_START - 1, 30);
+  sheet.getRange(TIER_ROW, 1, 1, 2).setFontWeight('bold').setBackground('#eeeeee');
+  sheet.setColumnWidth(TIER_START - 1, 30);
+  const tierCells = [sheet.getRange(TIER_ROW + 1, 1, TIERS.length, 1)];
+  TIER_ACTS.forEach((act, b) => {
+    const start = TIER_START + b * (TIER_COLUMNS.length + 1);
+    sheet.getRange(2, start, 1, 2).setValues([['티어표', `${act}막 카드 보상`]]).setBackground('#d9ead3');
+    sheet.getRange(3, start, 1, TIER_COLUMNS.length).setValues([TIER_COLUMNS]).setBackground('#eeeeee');
+    TIER_COLUMNS.forEach((column, i) => {
+      sheet.getRange(4, start + i, sheet.getMaxRows() - 3, 1).setNumberFormat(TIER_FORMATS[i]);
+      sheet.setColumnWidth(start + i, TIER_WIDTHS[i]);
+    });
+    sheet.setColumnWidth(start + TIER_COLUMNS.length, 30);
+    tierCells.push(sheet.getRange(4, start, sheet.getMaxRows() - 3, 1));
+  });
+  sheet.setConditionalFormatRules(TIERS.map(([tier, , color]) => SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(tier).setBackground(color).setBold(true).setRanges(tierCells).build()));
   STAT_KINDS.forEach(([, label], b) => {
     const start = STAT_START + b * (STAT_COLUMNS.length + 1);
     sheet.getRange(2, start).setValue(label).setBackground('#d9ead3');
@@ -223,5 +300,6 @@ function aiStatsTab(name, width) {
   sheet.setFrozenRows(3);
   sheet.getRange(1, 1).setNote(note);
   sheet.getRange(2, 1).setNote(STAT_LAYOUT);
+  SpreadsheetApp.flush();
   return sheet;
 }

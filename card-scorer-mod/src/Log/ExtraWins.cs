@@ -200,10 +200,10 @@ public static partial class Entry
 		if (Snapshot() is not { } choice) return;
 		Type text = AiowType("Sts2AiMod.UiText");
 		var rows = choice.Options.OrderByDescending(o => o.Share).Take(6).Select(o => (o.Name, o.Share, o.Win, true)).ToList();
-		object lines = text.GetMethod("RewardLines", Any)!.Invoke(null, new object?[] { rows, false, true, "기준" })!;
+		object lines = text.GetMethod("RewardLines", Any)!.Invoke(null, new object?[] { rows, false, Korean, "기준" })!;
 		object mode = Enum.Parse(AiowType("Sts2AiMod.PolicyScreen"), screen);
-		object title = text.GetMethod("PickTitle", Any)!.Invoke(null, new[] { mode, true })!;
-		extraContent = text.GetMethod("DeltaPanel", Any)!.Invoke(null, new[] { title, lines, true });
+		object title = text.GetMethod("PickTitle", Any)!.Invoke(null, new[] { mode, Korean })!;
+		extraContent = text.GetMethod("DeltaPanel", Any)!.Invoke(null, new[] { title, lines, Korean });
 	}
 
 	// AIow shows only its preferences on these screens. The same panel with win rates takes their place.

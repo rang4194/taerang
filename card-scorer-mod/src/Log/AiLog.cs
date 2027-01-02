@@ -60,17 +60,4 @@ public static partial class Entry
 		inFlight = Array.Empty<string>();
 		SaveBatch();
 	}
-
-	private static void SendNow()
-	{
-		if (Batch.Count == 0) { SendLog(); return; }
-		nextBatch = 1;
-		Say("AI 선택 기록을 시트로 보내요.", 6);
-	}
-
-	private static void ToggleAiLog()
-	{
-		aiLog = !aiLog;
-		Say(aiLog ? "AI 선택 기록 켜짐 (3분마다 시트로 전송)" : "AI 선택 기록 꺼짐 (Ctrl+Shift+F8: 켜기)", 5);
-	}
 }

@@ -1,21 +1,27 @@
 /**
  * AI가 플레이한 선택을 'ai사일런트'처럼 캐릭터마다 탭 하나에 계속 쌓습니다.
  * 직접 누른 기록(판마다 탭 하나)과는 따로이고, 서로 섞이지 않습니다.
- * 6행부터가 데이터이고 위쪽은 통계입니다. 같은 판이 다시 오면 그 판의 줄만 바꿉니다.
+ * 모든 선택이 표 하나에 아래로 쌓이고, 제목 줄의 필터로 종류를 골라 봅니다. 위쪽은 종류별 요약입니다. 같은 판이 다시 오면 그 판의 줄만 바꾸고, 새 줄은 맨 아래에 덧붙입니다.
+ * 탭에는 최근 판만 보여주고, 모든 판은 캐릭터마다 하나씩 있는 숨긴 백업 탭에 압축해 둡니다. 통계는 백업의 모든 판으로 냅니다.
  */
 const AI_TAB = 'ai{캐릭터}';
 // 탭 이름에 쓸 짧은 이름
 const AI_NAMES = { '네크로바인더': '네크', '아이언클래드': '아이언' };
-// 숨긴 백업 탭. AI 탭을 지워도 시트를 다시 열거나 새 기록이 오면 여기서 되살립니다. 한 판이 한 줄입니다.
-const AI_BACKUP = '_AI기록 원본';
-const AI_CHUNK = 40000;
+// 위쪽 요약에서 선택을 묶는 다섯 가지
 const AI_BLOCKS = ['지도 선택', '미지 선택', '카드 선택', '상인 선택', '그 외 (휴식·보물·보상)'];
-const AI_COLUMNS = ['판', '결과', '위치', '종류', '고른 것', '최선', '최선과 차이', '승률변화', '현재 승률', '선택지', '판 번호'];
-const AI_WIDTHS = { '판': 120, '결과': 50, '위치': 110, '종류': 80, '고른 것': 150, '최선': 150, '최선과 차이': 95, '승률변화': 95, '현재 승률': 95, '선택지': 260, '판 번호': 60 };
-const AI_NUMBERS = ['최선과 차이', '승률변화', '현재 승률'];
-const AI_FIRST_ROW = 6;
-// 탭 하나에 쌓을 판의 최대 개수
-const AI_LIMIT = 1000;
+const AI_COLUMNS = ['판', '결과', '위치', '종류', '고른 것', '최선', '최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율', '선택지', '가진 카드', '유물', '포션', 'PC', '판 번호'];
+// 가진 카드, 유물, 포션은 길어서 카드 선택과 상인 선택에만 적습니다. (AI_BLOCKS의 순서)
+const AI_HELD_BLOCKS = [2, 3];
+// 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭은 다음 기록이 올 때 백업으로 새로 그립니다.
+const AI_LAYOUT = 'AI 구성 3';
+const AI_WIDTHS = { '판': 120, '결과': 75, '위치': 110, '종류': 80, '고른 것': 150, '최선': 150, '최선과 차이': 95, '승률변화': 95, '현재 승률': 95, 'AI가 고를 비율': 95, '선택지': 260, '가진 카드': 360, '유물': 200, '포션': 150, 'PC': 100, '판 번호': 60 };
+const AI_NUMBERS = ['최선과 차이', '승률변화', '현재 승률', 'AI가 고를 비율'];
+const AI_SUMMARY = ['선택 횟수', '최선 비율', '최선과 차이 평균', '승률변화 평균'];
+const AI_FIRST_ROW = 8;
+// 캐릭터 탭에 보여줄 최근 판의 개수. 구글 시트는 파일 하나에 1,000만 칸까지라, 전부 보여주면 넘칠 수 있습니다.
+const AI_SHOWN = 300;
+// 이만큼 넘치면 오래된 판의 줄을 탭에서 뺍니다. (백업에는 남습니다)
+const AI_SPARE = 30;
 // 모드가 여러 판을 한 번에 보낼 때 판 사이에 넣는 줄
 const RUN_BREAK = '-----';
 
@@ -47,14 +53,42 @@ function saveRuns(lines, shared) {
 }
 
 function saveAiRuns(runs) {
-  backupAiRuns(runs);
-  let all = null;
+  splitOldBackup();
+  let count = 0;
+  let full = '';
   for (const [name, group] of groupAiRuns(runs)) {
-    // 탭이 지워졌으면 백업에 있는 판까지 모두 다시 적습니다.
-    if (!findAiTab(name)) all = all || groupAiRuns(readAiBackup());
-    writeAiTab(name, findAiTab(name) ? group : all.get(name));
+    const saved = backupAiRuns(name, group);
+    if (saved.length < group.length) full = `${name} 기록이 가득 찼습니다. (${AI_LIMIT}판)`;
+    if (!saved.length) continue;
+    writeAiTabs(name, saved);
+    count += saved.reduce((sum, lines) => sum + lines.length - 2, 0);
   }
-  return runs.reduce((sum, lines) => sum + lines.length - 2, 0);
+  if (full) console.warn(full);
+  // 다른 캐릭터의 판은 저장됐으므로, 저장한 것이 하나도 없을 때만 오류로 답합니다.
+  if (full && !count) throw new Error(full);
+  return count;
+}
+
+/** 저장한 판들을 AI 탭, 전투 탭, 통계에 적습니다. */
+function writeAiTabs(name, runs) {
+  if (isAiTabReady(name)) writeAiTab(name, runs);
+  else rebuildAiTab(name);
+  try {
+    saveAiFights(name, runs);
+  } catch (error) {
+    console.warn('전투 탭을 적지 못했습니다: ' + error); // 백업에는 이미 저장됐습니다.
+  }
+  try {
+    // 모든 판을 다시 세는 일이라 느립니다. 끝난 판이 왔거나 마지막으로 센 지 오래됐을 때만 합니다.
+    if (runs.some(lines => JSON.parse(lines[0]).result) || areAiStatsOld(name)) refreshAiStats(name);
+  } catch (error) {
+    console.warn('통계를 만들지 못했습니다: ' + error);
+  }
+  try {
+    orderAiTabs();
+  } catch (error) {
+    console.warn('AI 탭을 정렬하지 못했습니다: ' + error); // 순서만의 문제라 기록은 그대로 둡니다.
+  }
 }
 
 function groupAiRuns(runs) {
@@ -68,149 +102,109 @@ function groupAiRuns(runs) {
   return tabs;
 }
 
-function backupAiRuns(runs) {
-  const book = SpreadsheetApp.getActive();
-  let sheet = book.getSheetByName(AI_BACKUP);
-  if (!sheet) {
-    sheet = book.insertSheet(AI_BACKUP, book.getNumSheets());
-    sheet.hideSheet();
-  }
-  const last = sheet.getLastRow();
-  const ids = last ? sheet.getRange(1, 1, last, 1).getValues().map(row => row[0]) : [];
-  for (const lines of runs) {
-    const id = JSON.parse(lines[0]).id;
-    const text = lines.join('\n');
-    const row = [id];
-    for (let i = 0; i < text.length; i += AI_CHUNK) row.push(text.slice(i, i + AI_CHUNK));
-    let at = ids.indexOf(id);
-    if (at < 0) {
-      if (ids.length >= AI_LIMIT) throw new Error(`AI 기록이 가득 찼습니다. (${AI_LIMIT}판)`);
-      at = ids.push(id) - 1;
-    }
-    if (at + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 500);
-    sheet.getRange(at + 1, 1, 1, row.length).setNumberFormat('@').setValues([row]);
-  }
-}
-
-function readAiBackup() {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(AI_BACKUP);
-  if (!sheet || !sheet.getLastRow()) return [];
-  return sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getValues().filter(row => row[0] !== '').map(row => row.slice(1).join('').split('\n'));
-}
-
 /** 시트를 열 때 지워진 AI 탭을 백업에서 되살립니다. */
 function restoreAiTabs() {
-  for (const [name, runs] of groupAiRuns(readAiBackup())) if (!findAiTab(name)) writeAiTab(name, runs);
+  for (const name of aiNames()) {
+    if (!findAiTab(name)) rebuildAiTab(name);
+    if (!findFightTab(name)) rebuildAiFights(name);
+  }
 }
 
-/** AI 탭은 A1 메모로 알아봅니다. 탭 이름을 바꿔도 찾습니다. */
 function findAiTab(name) {
-  const book = SpreadsheetApp.getActive();
-  const isMine = sheet => sheet && sheet.getRange(1, 1).getNote() === 'AI 기록 ' + name;
-  const sheet = book.getSheetByName(name);
-  return isMine(sheet) ? sheet : book.getSheets().find(isMine) || null;
+  return findNoted(name, 'AI 기록 ' + name);
 }
 
-/** 묶음마다 보일 열과 시작 열 */
-function aiLayout() {
-  let start = 1;
-  return AI_BLOCKS.map((title, i) => {
-    const columns = AI_COLUMNS.filter(name => name !== '종류' || i === 2 || i === 4);
-    const block = { title, columns, start };
-    start += columns.length + 1;
-    return block;
-  });
+function isAiTabReady(name) {
+  const sheet = findAiTab(name);
+  return sheet !== null && sheet.getRange(2, 1).getNote() === AI_LAYOUT;
 }
 
-function aiTab(name, layout) {
+/** 열 구성이 예전 것인 AI 탭을 백업으로 새로 그리고, 통계를 다시 셉니다. */
+function updateAiTabs() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    splitOldBackup();
+    for (const name of aiNames()) {
+      if (!isAiTabReady(name)) rebuildAiTab(name);
+      if (!findFightTab(name)) rebuildAiFights(name);
+      refreshAiStats(name);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function aiTab(name) {
   const found = findAiTab(name);
-  if (found) return found;
-  const book = SpreadsheetApp.getActive();
-  let title = name;
-  let sheet = book.getSheetByName(title);
-  // 같은 이름으로 직접 만든 탭에 내용이 있으면 건드리지 않습니다.
-  for (let n = 2; sheet && sheet.getLastRow() > 0; n++) {
-    title = `${name} (${n})`;
-    sheet = book.getSheetByName(title);
+  if (found && isAiTabReady(name)) return found;
+  if (found) {
+    found.clear();
+    found.getRange(1, 1).setNote('AI 기록 ' + name); // 도중에 멈춰도 다음에 이 탭을 다시 찾습니다.
   }
-  if (!sheet) sheet = book.insertSheet(title, 0);
-
-  const end = layout[layout.length - 1];
-  const width = end.start + end.columns.length - 1;
-  if (width > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
-  sheet.getRange(1, 1, sheet.getMaxRows(), width).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
-  sheet.getRange(1, 1, AI_FIRST_ROW - 1, width).setFontWeight('bold');
-  sheet.getRange(1, 1).setHorizontalAlignment('left').setWrapStrategy(SpreadsheetApp.WrapStrategy.OVERFLOW);
-  for (const block of layout) {
-    const letter = title => {
-      let n = block.start + block.columns.indexOf(title);
-      let text = '';
-      for (; n > 0; n = Math.floor((n - 1) / 26)) text = String.fromCharCode(65 + (n - 1) % 26) + text;
-      return `${text}${AI_FIRST_ROW}:${text}`;
-    };
-    const diff = letter('최선과 차이');
-    sheet.getRange(2, block.start).setValue(block.title).setBackground('#d9ead3');
-    sheet.getRange(3, block.start, 1, 4).setValues([['선택 횟수', '최선 비율', '최선과 차이 평균', '승률변화 평균']]).setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
-    sheet.getRange(4, block.start, 1, 4).setNumberFormats([['0', '0.0%', '0.00%', '0.00%']])
-      .setFormulas([[`=COUNTA(${letter('판')})`, `=IFERROR(COUNTIF(${diff},0)/COUNT(${diff}),"")`, `=IFERROR(AVERAGE(${diff}),"")`, `=IFERROR(AVERAGE(${letter('승률변화')}),"")`]]);
-    sheet.getRange(5, block.start, 1, block.columns.length).setValues([block.columns]).setBackground('#eeeeee');
-    block.columns.forEach((title, i) => {
-      sheet.getRange(AI_FIRST_ROW, block.start + i, sheet.getMaxRows() - AI_FIRST_ROW + 1, 1).setNumberFormat(AI_NUMBERS.includes(title) ? '0.00%' : '@');
-      sheet.setColumnWidth(block.start + i, AI_WIDTHS[title]);
-    });
-    if (block !== end) sheet.setColumnWidth(block.start + block.columns.length, 30);
-  }
-  sheet.setFrozenRows(AI_FIRST_ROW - 1);
+  const sheet = found || emptyTab(name, 0);
+  if (sheet.getFilter()) sheet.getFilter().remove();
+  if (sheet.getMaxRows() > 1000) sheet.deleteRows(1001, sheet.getMaxRows() - 1000);
+  drawTable(sheet, AI_FIRST_ROW, AI_COLUMNS, column => AI_NUMBERS.includes(column) ? '0.00%' : '@', AI_COLUMNS.map(column => AI_WIDTHS[column]));
+  sheet.getRange(2, 1, 1, AI_BLOCKS.length + 1).setValues([['종류별 요약', ...AI_BLOCKS]]).setBackground('#d9ead3').setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+  sheet.getRange(3, 1, AI_SUMMARY.length, 1).setValues(AI_SUMMARY.map(label => [label]));
+  sheet.getRange(3, 2, AI_SUMMARY.length, AI_BLOCKS.length).setNumberFormats(['0', '0.0%', '0.00%', '0.00%'].map(format => AI_BLOCKS.map(() => format)));
   sheet.getRange(1, 1).setNote('AI 기록 ' + name);
   return sheet;
 }
 
+/** 제목 줄의 필터가 모든 줄에 걸리게 합니다. 골라 둔 조건은 그대로 둡니다. */
+function fitAiFilter(sheet) {
+  const old = sheet.getFilter();
+  const width = AI_COLUMNS.length;
+  if (old && old.getRange().getLastRow() >= sheet.getLastRow()) return;
+  const chosen = old ? AI_COLUMNS.map((_, i) => old.getColumnFilterCriteria(i + 1)) : [];
+  if (old) old.remove();
+  const filter = sheet.getRange(AI_FIRST_ROW - 1, 1, sheet.getMaxRows() - AI_FIRST_ROW + 2, width).createFilter();
+  chosen.forEach((criteria, i) => { if (criteria) filter.setColumnFilterCriteria(i + 1, criteria); });
+}
+
+/** 백업에 있는 최근 판들로 AI 탭을 새로 만듭니다. */
+function rebuildAiTab(name) {
+  const runs = [];
+  eachAiRun(name, AI_SHOWN, lines => runs.push(lines));
+  if (runs.length) writeAiTab(name, runs);
+}
+
 function writeAiTab(name, runs) {
-  const layout = aiLayout();
-  const sheet = aiTab(name, layout);
-  const end = layout[layout.length - 1];
-  const width = end.start + end.columns.length - 1;
-  const old = Math.max(sheet.getLastRow() - AI_FIRST_ROW + 1, 0);
-  const values = old ? sheet.getRange(AI_FIRST_ROW, 1, old, width).getValues() : [];
-  const incoming = new Set(runs.map(lines => JSON.parse(lines[0]).id));
-
-  const added = layout.map(() => []);
-  for (const lines of runs) for (const choice of aiChoices(lines)) added[choice.block].push(choice.cells);
-  const results = new Map();
-  const blocks = layout.map((block, b) => {
-    const size = block.columns.length;
-    const kept = values.map(row => row.slice(block.start - 1, block.start - 1 + size)).filter(row => row[size - 1] !== '' && !incoming.has(row[size - 1]));
-    const rows = [...kept, ...added[b].map(cells => block.columns.map(title => cells[title]))];
-    for (const row of rows) results.set(row[size - 1], row[1]);
-    return rows;
-  });
-
-  const height = Math.max(old, ...blocks.map(rows => rows.length));
-  const missing = AI_FIRST_ROW + height - 1 - sheet.getMaxRows();
-  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing + 500);
-  const grid = Array.from({ length: height }, () => Array(width).fill(''));
-  blocks.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][layout[b].start - 1 + c] = value; })));
-  if (height) sheet.getRange(AI_FIRST_ROW, 1, height, width).setValues(grid);
-
-  const tally = result => [...results.values()].filter(value => value === result).length;
-  const won = tally('승리');
-  const over = won + tally('패배');
-  sheet.getRange(1, 1).setValue(`${results.size}판 · 승리 ${won} · 패배 ${over - won} · 중단 ${tally('중단')} · 진행 중 ${results.size - over - tally('중단')}${over ? ` · 승률 ${(won / over * 100).toFixed(1)}%` : ''}`);
+  const sheet = aiTab(name);
+  const rows = new Map(runs.map(lines => [JSON.parse(lines[0]).id, aiChoices(lines).map(({ cells }) => AI_COLUMNS.map(title => cells[title]))]));
+  const shown = updateRuns(sheet, AI_FIRST_ROW, 1, AI_COLUMNS.length, rows);
+  if (shown.size > AI_SHOWN + AI_SPARE) trimAiTab(name, sheet);
   try {
-    refreshAiStats(name);
+    fitAiFilter(sheet);
   } catch (error) {
-    console.warn('통계를 만들지 못했습니다: ' + error); // 데이터는 이미 저장됐습니다.
+    console.warn('필터를 걸지 못했습니다: ' + error); // 보기만의 문제라 기록은 그대로 둡니다.
   }
+  sheet.getRange(2, 1).setNote(AI_LAYOUT); // 다 적은 다음에 표시해야, 도중에 멈춘 탭을 다시 그립니다.
+}
+
+/** 최근 판만 남기고 오래된 판의 줄을 탭에서 뺍니다. 백업은 그대로입니다. */
+function trimAiTab(name, sheet) {
+  const backup = aiBackupTab(name);
+  const last = backup.getLastRow();
+  const from = Math.max(1, last - AI_SHOWN + 1);
+  const keep = new Set(backup.getRange(from, 1, last - from + 1, 1).getValues().map(row => row[0]));
+  const width = AI_COLUMNS.length;
+  const count = sheet.getLastRow() - AI_FIRST_ROW + 1;
+  const rows = sheet.getRange(AI_FIRST_ROW, 1, count, width).getValues().filter(row => keep.has(row[width - 1]));
+  putRows(sheet, AI_FIRST_ROW, 1, Array.from({ length: count }, (_, i) => [i, rows[i] || Array(width).fill('')]));
+  const spare = sheet.getMaxRows() - (AI_FIRST_ROW - 1 + rows.length) - 500;
+  if (spare > 0) sheet.deleteRows(sheet.getMaxRows() - spare + 1, spare);
 }
 
 /** 한 판의 기록을 선택 하나당 한 줄로 줄입니다. */
 function aiChoices(lines) {
-  const run = JSON.parse(lines[0]);
-  const names = lines[1].split('\t');
-  const items = lines.slice(2).map(line => Object.fromEntries(line.split('\t').map((value, i) => [names[i], value])));
-  markChapters(items);
+  const { run, items } = readAiRun(lines);
+  fillHeld(items);
   const choices = new Map();
   for (const item of items) {
+    if (item.kind === FIGHT_KIND) continue; // 전투는 전투 탭에 따로 적습니다. (AiFights)
     if (!choices.has(item.no)) choices.set(item.no, []);
     choices.get(item.no).push(item);
   }
@@ -221,9 +215,11 @@ function aiChoices(lines) {
     const mine = options.filter(item => item.picked === '1');
     const scored = options.filter(item => item.win !== '');
     const best = scored.length ? scored.reduce((a, b) => Number(b.win) > Number(a.win) ? b : a) : null;
+    const block = first.kind in usual ? usual[first.kind] : 2;
+    const held = AI_HELD_BLOCKS.includes(block);
     const win = mine.length === 1 && mine[0].win !== '' ? Number(mine[0].win) : '';
     return {
-      block: first.kind in usual ? usual[first.kind] : 2,
+      block,
       cells: {
         '판': run.time,
         '결과': run.result || '진행 중',
@@ -234,7 +230,12 @@ function aiChoices(lines) {
         '최선과 차이': win === '' ? '' : win - best.win,
         '승률변화': win === '' ? '' : win - first.base,
         '현재 승률': first.base === '' ? '' : Number(first.base),
+        'AI가 고를 비율': mine.length === 1 && mine[0].share !== '' ? Number(mine[0].share) : '',
+        '가진 카드': held ? first.deckCards : '',
+        '유물': held ? first.relicNames : '',
+        '포션': held ? first.potionNames : '',
         '선택지': options.map(item => item.win === '' ? item.option : `${item.option} ${percent(item.win)}`).join(' / '),
+        'PC': aiSender(run.pc),
         '판 번호': run.id,
       },
     };

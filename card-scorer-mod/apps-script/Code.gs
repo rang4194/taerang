@@ -9,15 +9,18 @@ const LOG_TAB_NAME = '{PC} {캐릭터} {시간}';
 const LOG_RESULT_ONLY = true;
 // 한 줄 비교에서 보일 열과 순서
 const RESULT_COLUMNS = [
-  '챕터', '번째', '위치', '종류', '내 선택', '최선', '최선과 차이', '승률변화', '현재 승률', '고른 뒤 승률', '최선 승률', '체력', '골드', '덱', '효과',
+  '챕터', '번째', '위치', '종류', '내 선택', '최선', '최선과 차이', '승률변화', '현재 승률', '고른 뒤 승률', '최선 승률', 'AI가 고를 비율', '체력', '골드', '덱', '효과',
+  '선택지', '가진 카드', '유물', '포션',
 ];
 // 묶어서 접어 둘 열. 제목 위의 + 를 누르면 펼쳐집니다.
-const FOLD_COLUMNS = ['승률변화', '현재 승률', '고른 뒤 승률', '최선 승률', '체력', '골드', '덱'];
+const FOLD_COLUMNS = ['승률변화', '현재 승률', '고른 뒤 승률', '최선 승률', 'AI가 고를 비율', '체력', '골드', '덱'];
+// 길어서 줄을 바꾸지 않고 잘라 보여줄 열. 칸을 누르면 전체가 보입니다.
+const CLIP_COLUMNS = ['선택지', '가진 카드', '유물', '포션'];
 // 모든 선택지를 볼 때의 열과 순서. 필요 없는 것은 지우고, 순서는 바꿔도 됩니다.
 const LOG_COLUMNS = [
   '번호', '챕터', '번째', '위치', '종류', '선택지', '승률변화', '최선', '내 선택', '최선과 차이',
   '현재 승률', '고른 뒤 승률', 'AI가 고를 비율', '체력', '골드', '덱',
-  // 더 쓸 수 있는 열: '고른 쪽', '효과', '최대 체력', '유물 수', '승천'
+  // 더 쓸 수 있는 열: '고른 쪽', '효과', '최대 체력', '유물 수', '승천', '가진 카드', '유물', '포션'
 ];
 // 오른쪽에 챕터별 합계를 붙일지 (true / false)
 const LOG_CHAPTER_SUMMARY = true;
@@ -36,6 +39,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('슬더스2').addItem('선택 기록 모두 다시 만들기', 'rebuildAllLogs').addItem('기록 이름 바꾸기', 'renameSender')
     .addItem('기록 전체 초기화', 'resetRuns').addToUi();
   restoreAiTabs();
+  orderAiTabs();
   rebuildLogs(false);
 }
 
@@ -78,9 +82,9 @@ function checkShared(lines) {
   const id = `공유:${pc}:${clean(run.id, 30)}`;
   const names = lines[1].split('\t');
   for (const name of ['no', 'floor', 'kind', 'option', 'base', 'win', 'picked']) if (!names.includes(name)) throw new Error(`기록에 ${name} 값이 없습니다.`);
-  const texts = ['kind', 'option', 'by', 'id', 'effect', 'place'];
+  const texts = ['kind', 'option', 'by', 'id', 'effect', 'place', 'potions', 'cards', 'deckCards', 'relicNames', 'potionNames'];
   const rows = lines.slice(2).map(line => line.split('\t').slice(0, names.length).map((value, i) => {
-    if (texts.includes(names[i])) return clean(value, 300);
+    if (texts.includes(names[i])) return clean(value, ['cards', 'deckCards', 'relicNames'].includes(names[i]) ? 2000 : 300);
     if (value === '' && !['no', 'floor'].includes(names[i])) return '';
     if (!/^-?\d{1,6}(\.\d{1,6})?$/.test(value)) throw new Error('숫자가 아닌 값이 있습니다.');
     return value;
@@ -102,7 +106,7 @@ function saveLog(lines) {
   const book = SpreadsheetApp.getActive();
   let raw = book.getSheetByName(RAW_SHEET);
   if (!raw) {
-    raw = book.insertSheet(RAW_SHEET, book.getNumSheets());
+    raw = addTab(RAW_SHEET, book.getNumSheets());
     raw.hideSheet();
   }
   const kept = raw.getDataRange().getValues().filter(row => row[0] !== '' && row[0] !== id);
@@ -132,11 +136,12 @@ function rebuildLogs(all) {
 
 function rebuildAllLogs() {
   rebuildLogs(true);
+  updateAiTabs();
 }
 
 /** 설정이 바뀌었는지 알아보는 표시 */
 function logLook() {
-  return JSON.stringify([5, LOG_TAB_NAME, LOG_RESULT_ONLY, RESULT_COLUMNS, FOLD_COLUMNS, LOG_COLUMNS, LOG_CHAPTER_SUMMARY]);
+  return JSON.stringify([6, LOG_TAB_NAME, LOG_RESULT_ONLY, RESULT_COLUMNS, FOLD_COLUMNS, LOG_COLUMNS, LOG_CHAPTER_SUMMARY]);
 }
 
 /** 기록 탭은 B1 메모에 판 번호를 적어 둡니다. 메모가 없는 탭은 절대 건드리지 않습니다. */
@@ -173,6 +178,12 @@ function markChapters(items) {
   const usual = { '상점': '상인', '휴식': '휴식', '유물 상자': '보물', '이벤트': '미지' };
   for (const item of items) fill(item.floor, usual[item.kind]);
   for (const item of items) item.place = rooms[item.floor] || '';
+}
+
+/** 모드는 가진 카드, 유물, 포션을 바뀐 때만 보냅니다. 빈칸을 바로 전 값으로 채웁니다. 판의 모든 줄을 온 순서대로 넣어야 합니다. */
+function fillHeld(items) {
+  const last = { deckCards: '', relicNames: '', potionNames: '' };
+  for (const item of items) for (const name in last) item[name] = last[name] = item[name] || last[name];
 }
 
 /** 선택 하나를 한 줄로 줄입니다. 같은 층에서는 지도 선택을 맨 뒤에 둡니다. */
@@ -214,6 +225,10 @@ function resultRows(items) {
         '고른 뒤 승률': win,
         '최선 승률': best ? Number(best.win) : '',
         'AI가 고를 비율': mine.length === 1 ? number(mine[0].share) : '',
+        '선택지': options.map(item => item.win === '' ? item.option : `${item.option} ${(item.win * 100).toFixed(1)}%`).join(' / '),
+        '가진 카드': first.deckCards,
+        '유물': first.relicNames,
+        '포션': first.potionNames,
         '체력': number(first.hp),
         '골드': number(first.gold),
         '덱': number(first.deck),
@@ -225,9 +240,9 @@ function resultRows(items) {
     });
 }
 
-/** 새 판 탭 자리: 'ai…통계' 탭 바로 다음. 통계 탭이 없으면 첫 탭 바로 옆. */
+/** 새 판 탭 자리: AI 탭들 바로 다음. AI 탭이 없으면 첫 탭 바로 옆. */
 function newRunPlace(book) {
-  return Math.max(1, ...book.getSheets().filter(tab => /^ai.*통계( \(\d+\))?$/.test(tab.getName())).map(tab => tab.getIndex()));
+  return Math.max(1, ...aiTabsInOrder(book).map(tab => tab.getIndex()));
 }
 
 function drawLog(book, lines) {
@@ -236,6 +251,7 @@ function drawLog(book, lines) {
   const items = lines.slice(2).map(line => Object.fromEntries(line.split('\t').map((value, i) => [names[i], value])));
   // 끝난 층도 챕터와 번째로 바꾸려고 잠깐 넣었다 뺍니다.
   const end = run.result ? { no: '', floor: run.endFloor, kind: '', option: '', place: '' } : null;
+  fillHeld(items);
   if (end) items.push(end);
   markChapters(items);
   if (end) items.pop();
@@ -246,7 +262,7 @@ function drawLog(book, lines) {
   if (!sheet) {
     let name = wanted;
     for (let n = 2; book.getSheetByName(name); n++) name = `${wanted} (${n})`;
-    sheet = book.insertSheet(name, newRunPlace(book));
+    sheet = addTab(name, newRunPlace(book));
   } else if (sheet.getName() !== wanted && !book.getSheetByName(wanted)) {
     sheet.setName(wanted);
   }
@@ -290,6 +306,9 @@ function drawLog(book, lines) {
     '덱': item => number(item.deck),
     '유물 수': item => number(item.relics),
     '승천': () => number(run.ascension),
+    '가진 카드': item => item.deckCards,
+    '유물': item => item.relicNames,
+    '포션': item => item.potionNames,
   };
   for (const title of LOG_COLUMNS) if (!cells[title]) throw new Error(`LOG_COLUMNS의 '${title}'은 없는 열입니다.`);
   const shown = LOG_RESULT_ONLY ? RESULT_COLUMNS : LOG_COLUMNS;
@@ -344,6 +363,9 @@ function drawLog(book, lines) {
   sheet.getRange(1, 1, 1, 2).setNotes([['', `선택기록\n${run.id}\n${logLook()}`]]);
   sheet.setFrozenRows(1);
   tidyLook(sheet, height, width + 5);
+  shown.forEach((title, i) => {
+    if (CLIP_COLUMNS.includes(title)) sheet.getRange(2, i + 1, sheet.getMaxRows() - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  });
   if (second) sheet.getRange(second, width + 2, 1, 4).setFontWeight('bold');
   if (end) sheet.getRange(last, width + 2, 2, 4).setFontWeight('bold');
   try {
