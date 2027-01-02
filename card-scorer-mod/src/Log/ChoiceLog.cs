@@ -293,8 +293,8 @@ public static partial class Entry
 	private static string OptionName(object handle, object context, string screen)
 	{
 		Type text = AiowType("Sts2AiMod.ChoiceText");
-		if (screen == "Rest" && KindOf(handle) == "RestOption") return (string)text.GetMethod("RestName", Any)!.Invoke(null, new object?[] { handle, context, true, null })!;
-		return (string)text.GetMethod("Of", Any)!.Invoke(null, new[] { handle, context, true })!;
+		if (screen == "Rest" && KindOf(handle) == "RestOption") return (string)text.GetMethod("RestName", Any)!.Invoke(null, new object?[] { handle, context, Korean, null })!;
+		return (string)text.GetMethod("Of", Any)!.Invoke(null, new[] { handle, context, Korean })!;
 	}
 
 	private static float[] Softmax(float[] logits)
