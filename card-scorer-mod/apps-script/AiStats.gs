@@ -16,13 +16,24 @@ const STAT_FORMATS = ['@', ...STAT_ACTS.map(() => '@'), '0%', '0', '0', '0.00%',
 // 맨 왼쪽 표: 막마다 평균 몇 번 갔는지. 그 막을 끝낸 판만 셉니다.
 const VISIT_COLUMNS = ['가는 곳', ...STAT_ACTS.map(part => part.title), '세 막 합계'];
 const VISIT_PLACES = ['적', '엘리트', '미지', '휴식', '상인', '보물'];
-const STAT_START = VISIT_COLUMNS.length + 2;
+// 그 옆 표: 막마다 카드 보상에서 본 카드를 집은 비율로 매긴 티어. 강화된 카드(+)도 같은 카드로 셉니다.
+const TIERS = [['S', 0.8, '#f4b6b6'], ['A', 0.6, '#f9d5a7'], ['B', 0.4, '#fff2b3'], ['C', 0.2, '#cfe8c9'], ['D', 0, '#d5dbe3']];
+const TIER_ACTS = [1, 2, 3];
+const TIER_COLUMNS = ['티어', '카드', '집은 비율', '집은/나온'];
+const TIER_WIDTHS = [50, 140, 80, 80];
+const TIER_FORMATS = ['@', '@', '0%', '@'];
+// 이보다 적게 나온 카드는 우연일 수 있어 티어를 매기지 않고 맨 아래에 둡니다.
+const TIER_MIN = 5;
+const TIER_SKIP = '넘기기';
+const TIER_START = VISIT_COLUMNS.length + 2;
+const STAT_START = TIER_START + TIER_ACTS.length * (TIER_COLUMNS.length + 1);
 // 그 아래 표: 상점에 들른 것 중 산 비율과 지운 비율
 const SHOP_COLUMNS = ['상점에서', ...STAT_ACTS.map(part => part.title), '전체'];
 const SHOP_ROW = 4 + VISIT_PLACES.length + 2;
 const SHOP_REMOVAL = '카드 제거';
+const TIER_ROW = SHOP_ROW + 4;
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭을 새로 그립니다.
-const STAT_LAYOUT = '통계 구성 4';
+const STAT_LAYOUT = '통계 구성 5';
 // 끝난 판이 없어도 이만큼 지났으면 다시 셉니다.
 const STAT_MINUTES = 10;
 
@@ -30,10 +41,11 @@ function refreshAiStats(name) {
   const source = findAiTab(name);
   if (!source) return;
   const { choices, results } = readAiSummaries(name);
-  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices)];
+  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices), [''], ...tierGuide()];
+  const tiers = aiTiers(choices);
   const stats = aiStats(choices);
   const width = STAT_START - 1 + STAT_KINDS.length * (STAT_COLUMNS.length + 1) - 1;
-  const height = Math.max(visits.length, ...stats.map(rows => rows.length));
+  const height = Math.max(visits.length, ...[...tiers, ...stats].map(rows => rows.length));
   const sheet = aiStatsTab(name, width);
   const last = sheet.getLastRow();
   const missing = height + 3 - sheet.getMaxRows();
@@ -41,6 +53,7 @@ function refreshAiStats(name) {
   // 줄이 줄었을 때 예전 값이 남지 않도록 있던 줄까지 덮어씁니다.
   const grid = Array.from({ length: Math.max(height, last - 3) }, () => Array(width).fill(''));
   visits.forEach((row, r) => row.forEach((value, c) => { grid[r][c] = value; }));
+  tiers.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][TIER_START - 1 + b * (TIER_COLUMNS.length + 1) + c] = value; })));
   stats.forEach((rows, b) => rows.forEach((row, r) => row.forEach((value, c) => { grid[r][STAT_START - 1 + b * (STAT_COLUMNS.length + 1) + c] = value; })));
   sheet.getRange(4, 1, grid.length, width).setValues(grid);
   const tally = result => results.filter(value => value === result).length;
@@ -170,6 +183,34 @@ function aiShops(choices) {
   ];
 }
 
+/** 막마다 카드 보상에서 본 카드의 [티어, 카드, 집은 비율, 집은/나온]. 많이 집는 순서입니다. */
+function aiTiers(choices) {
+  const units = statUnits(choices.filter(choice => choice.kind === '카드 보상'), '카드 보상');
+  return TIER_ACTS.map(act => {
+    const cards = new Map();
+    const names = options => new Set([...options].filter(option => option && option !== TIER_SKIP).map(option => option.replace(/\+\d*$/, '')));
+    for (const unit of units) {
+      if (unit.act !== act) continue;
+      const picked = names(unit.picked);
+      for (const name of names(unit.offered)) {
+        const card = cards.get(name) || { name, shown: 0, taken: 0 };
+        card.shown++;
+        if (picked.has(name)) card.taken++;
+        cards.set(name, card);
+      }
+    }
+    const rate = card => card.taken / card.shown;
+    const few = card => card.shown < TIER_MIN;
+    return [...cards.values()].sort((a, b) => few(a) - few(b) || rate(b) - rate(a) || b.shown - a.shown)
+      .map(card => [few(card) ? '-' : TIERS.find(([, from]) => rate(card) >= from)[0], card.name, rate(card), `${card.taken}/${card.shown}`]);
+  });
+}
+
+/** 티어를 나누는 기준을 적은 작은 표 */
+function tierGuide() {
+  return [['티어 기준', '집은 비율'], ...TIERS.map(([tier, from]) => [tier, from ? `${from * 100}% 이상` : '그 아래']), ['-', `${TIER_MIN}번 미만 나옴`]];
+}
+
 function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
@@ -231,7 +272,21 @@ function aiStatsTab(name, width) {
   sheet.getRange(4 + VISIT_PLACES.length, 2, 1, STAT_ACTS.length).setNumberFormat('0');
   sheet.getRange(SHOP_ROW, 1, 1, SHOP_COLUMNS.length).setFontWeight('bold').setBackground('#eeeeee');
   sheet.getRange(SHOP_ROW + 1, 2, 2, SHOP_COLUMNS.length - 1).setNumberFormat('@');
-  sheet.setColumnWidth(STAT_START - 1, 30);
+  sheet.getRange(TIER_ROW, 1, 1, 2).setFontWeight('bold').setBackground('#eeeeee');
+  sheet.setColumnWidth(TIER_START - 1, 30);
+  const tierCells = [sheet.getRange(TIER_ROW + 1, 1, TIERS.length, 1)];
+  TIER_ACTS.forEach((act, b) => {
+    const start = TIER_START + b * (TIER_COLUMNS.length + 1);
+    sheet.getRange(2, start, 1, 2).setValues([['티어표', `${act}막 카드 보상`]]).setBackground('#d9ead3');
+    sheet.getRange(3, start, 1, TIER_COLUMNS.length).setValues([TIER_COLUMNS]).setBackground('#eeeeee');
+    TIER_COLUMNS.forEach((column, i) => {
+      sheet.getRange(4, start + i, sheet.getMaxRows() - 3, 1).setNumberFormat(TIER_FORMATS[i]);
+      sheet.setColumnWidth(start + i, TIER_WIDTHS[i]);
+    });
+    sheet.setColumnWidth(start + TIER_COLUMNS.length, 30);
+    tierCells.push(sheet.getRange(4, start, sheet.getMaxRows() - 3, 1));
+  });
+  sheet.setConditionalFormatRules(TIERS.map(([tier, , color]) => SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(tier).setBackground(color).setBold(true).setRanges(tierCells).build()));
   STAT_KINDS.forEach(([, label], b) => {
     const start = STAT_START + b * (STAT_COLUMNS.length + 1);
     sheet.getRange(2, start).setValue(label).setBackground('#d9ead3');
