@@ -30,8 +30,14 @@ const SHOP_COLUMNS = ['상점에서', ...STAT_ACTS.map(part => part.title), '전
 const SHOP_ROW = 4 + VISIT_PLACES.length + 2;
 const SHOP_REMOVAL = '카드 제거';
 const TIER_ROW = SHOP_ROW + 4;
+// 맨 아래 표: 막을 시작할 때 만나는 고대의 존재에게서 고른 것. 누구를 만나는지는 판마다 달라서 상대별로 나눕니다.
+const ANCIENT_ACTS = [['니오우'], ['오로바스', '파엘', '테즈카타라', '다브'], ['노누파이페', '탄스', '바쿠', '다브']];
+// 한 상대가 차지하는 줄: 이름 한 줄, 선택지 많아야 12줄, 빈 줄 하나. 1막은 니오우뿐이라 아래로 길게 씁니다.
+const ANCIENT_HEIGHT = 14;
+const ANCIENT_COLUMNS = TIER_ACTS.flatMap(act => [`${act}막 시작`, '고른 비율']);
+const ANCIENT_ROW = TIER_ROW + TIERS.length + 2;
 // 열 구성을 바꾸면 이 값도 바꿉니다. 예전 구성으로 만든 탭을 새로 그립니다.
-const STAT_LAYOUT = '통계 구성 6';
+const STAT_LAYOUT = '통계 구성 8';
 // 끝난 판이 없어도 이만큼 지났으면 다시 셉니다.
 const STAT_MINUTES = 10;
 
@@ -39,7 +45,7 @@ function refreshAiStats(name) {
   const source = findAiTab(name);
   if (!source) return;
   const { choices, results } = readAiSummaries(name);
-  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices), [''], ...tierGuide()];
+  const visits = [...aiVisits(choices), Array(SHOP_COLUMNS.length).fill(''), SHOP_COLUMNS, ...aiShops(choices), [''], ...tierGuide(), [''], ['고대의 존재'], ANCIENT_COLUMNS, ...aiAncients(choices)];
   const tiers = aiTiers(choices);
   const stats = aiStats(choices);
   const width = STAT_START - 1 + STAT_KINDS.length * (STAT_COLUMNS.length + 1) - 1;
@@ -209,6 +215,34 @@ function tierGuide() {
   return [['티어 기준', '집은 비율'], ...TIERS.map(([tier, from]) => [tier, from ? `${from * 100}% 이상` : '그 아래'])];
 }
 
+/** 막마다 두 칸씩, 만난 상대별로 [선택지, 고른 비율]을 많이 고르는 순서로 놓습니다. */
+function aiAncients(choices) {
+  // 고대의 존재는 늘 막의 첫 칸입니다. 그 자리에서 쓸 수 있던 포션도 선택지로 오지만 목록에 없어 빠집니다.
+  const units = statUnits(choices.filter(({ kind, cells }) => kind === '이벤트' && /^\d+-1( 고대의 존재)?$/.test(cells['위치'])), '이벤트');
+  // 바다 유리는 카드를 주는 캐릭터마다 이름이 다릅니다.
+  const plain = option => /^(톱니|복잡한|악마|리치|귀족|맹독) 유리$/.test(option) ? '바다 유리' : option;
+  const grid = Array.from({ length: Math.max(...ANCIENT_ACTS.map(names => names.length)) * ANCIENT_HEIGHT }, () => Array(ANCIENT_COLUMNS.length).fill(''));
+  ANCIENT_ACTS.forEach((names, b) => names.forEach((ancient, k) => {
+    const gifts = new Map(ANCIENT_GIFTS[ancient].split('/').map(name => [name, { name, shown: 0, taken: 0 }]));
+    let met = 0;
+    for (const unit of units) {
+      if (unit.act !== b + 1) continue;
+      const offered = [...unit.offered].filter(option => gifts.has(plain(option)));
+      if (offered.length) met++;
+      for (const option of offered) {
+        const gift = gifts.get(plain(option));
+        gift.shown++;
+        if (unit.picked.has(option)) gift.taken++;
+      }
+    }
+    const rate = gift => gift.taken / gift.shown;
+    const rows = [...gifts.values()].filter(gift => gift.shown).sort((x, y) => rate(y) - rate(x) || y.shown - x.shown)
+      .map(gift => [gift.name, `${Math.round(rate(gift) * 100)}% (${gift.taken}/${gift.shown})`]);
+    [[ancient, `${met}번 만남`], ...rows].forEach((row, r) => row.forEach((value, c) => { grid[k * ANCIENT_HEIGHT + r][b * 2 + c] = value; }));
+  }));
+  return grid;
+}
+
 function aiStats(choices) {
   return STAT_KINDS.map(([kind]) => {
     const all = new Map();
@@ -271,6 +305,10 @@ function aiStatsTab(name, width) {
   sheet.getRange(SHOP_ROW, 1, 1, SHOP_COLUMNS.length).setFontWeight('bold').setBackground('#eeeeee');
   sheet.getRange(SHOP_ROW + 1, 2, 2, SHOP_COLUMNS.length - 1).setNumberFormat('@');
   sheet.getRange(TIER_ROW, 1, 1, 2).setFontWeight('bold').setBackground('#eeeeee');
+  sheet.getRange(ANCIENT_ROW, 1).setFontWeight('bold').setBackground('#d9ead3');
+  sheet.getRange(ANCIENT_ROW + 1, 1, 1, ANCIENT_COLUMNS.length).setFontWeight('bold').setBackground('#eeeeee');
+  sheet.getRange(ANCIENT_ROW + 2, 1, sheet.getMaxRows() - ANCIENT_ROW - 1, ANCIENT_COLUMNS.length).setNumberFormat('@');
+  ANCIENT_ACTS.forEach((names, b) => names.forEach((ancient, k) => sheet.getRange(ANCIENT_ROW + 2 + k * ANCIENT_HEIGHT, 1 + b * 2, 1, 2).setFontWeight('bold').setBackground('#dce6f5')));
   sheet.setColumnWidth(TIER_START - 1, 30);
   const tierCells = [sheet.getRange(TIER_ROW + 1, 1, TIERS.length, 1)];
   TIER_ACTS.forEach((act, b) => {
@@ -313,4 +351,16 @@ const CARD_OWNERS = {
   '풀': '다 잘될 거야/괴로움/궁술/화살 찌르기/만개하는 사격/태양을 가리다/튀어오르기/활 후려치기/버팀목/분위기 띄우기/초 미늘/초 코러스/초 경화/초 키/초 가지/초 준비/코다/퇴비 제작/엄호 포화/딥 스트레칭/너 싫어/신성한 사격/황홀경/앙코르/권태/도취/합창/영웅적인 확보/폭발성 화살/개화/성장/화음 방패/묵직한 사격/숨겨진 뿌리/발목 사격/연마/농담/키 챈트/키 깡총/키 휴식/키 절/키 채찍질/목표 고정/얼빠진 사격/잃어버린 류트/자장가/선율 사격/모티프/애도의 일격/신비의 형상/못질/오늬/낙관/강렬한 기쁨/재빠른 사격/종지부/화살통/빗발치는 사격/이중 사격/수거/반복 사격/리듬 타격/헤집기/자기 비하/톱니 화살/으스대기/얼간이/고공 사격/노래의 길/비탄의 타격/안정된 마침/넘어간다/묘기 사격/조율/뽑아내기/격렬한 화음/독설/와 세례/와 초/와 초 키/와 망치/와 키/와 교향곡/와 휩쓸기/와 터치/휘파람 화살/잡아뜯기/야!/요가',
   '무색': '연금/임명/자동화/희망의 등불/두들겨 패기/너만 믿는다/사냥돌/재앙/재난/협력/어둠의 족쇄/발견/극적인 입장/엔트로피/평형/영원의 갑옷/고정시키기/능숙/주먹다짐/강철의 섬광/집단 공격/황금 도끼/탐욕의 손/숨겨진 보석/똘똘 뭉치기/성급함/가로막기/팔방미인/잭팟/때려눕히기/부양/전략의 천재/대혼란/흉내내기/정신 공격/내 반짝이들/향수/만물 절단/위풍당당/비상 단추/준비 시간/생산/연장/기량/순수/단결/쥐어뜯기/초조함/굴러가는 바위/집중 포화/휘갈김/비밀 기술/비밀 병기/탐색 타격/충격파/착수/책략/태그 팀/공/폭탄/포석/미래 예지/고동치는 도끼/궁극의 수비/궁극의 타격/난사',
   '이벤트': '풍요/신성/영체화/찬란한 불꽃/섀 급습/마름쇠/격돌/방해/이도류/계몽/참호/박멸/광란의 포식/불섀/Hello World/괴짜 과학/할퀴기/탈바꿈/강력한 방패/강력한 무기/니오우의 격분/압도/쪼기/되돌리기/안식/날뛰기/짓누르기/스택/고리형 강인함/염원/호각 불기',
+};
+
+// 고대의 존재가 누구인지는 내놓은 선택지로 알아냅니다. 게임 0.115.0의 목록입니다. 새 선택지가 나오면 여기에 이름을 더합니다.
+const ANCIENT_GIFTS = {
+  '니오우': '비전 두루마리/콰광 소라/낚싯대/황금 진주/만화경/납 문진/잃어버린 궤짝/대형 두루마리/니오우의 비탄/새로운 잎/약병 홀스터/정교한 가위/두루마리 상자/날개 달린 부츠/화산암/니오우의 호부/영양만점 굴/포맨더/소형 캡슐/석재 가습기/저주받은 진주/다우징 로드/묵직한 석판/대형 캡슐/나뭇잎 습포/니오우의 뼈 주사위/니오우의 희생/불안정한 가위/부드러운 머리칼/은 도가니',
+  '오로바스': '전기 섀우/유리 눈/연금술 궤짝/유목/빛나는 진주/모래성/바다 유리/프리즘 보석/오로바스의 손/고대의 이빨',
+  '파엘': '파엘의 발톱/파엘의 이빨/파엘의 종양/파엘의 군체/파엘의 살점/파엘의 뿔/파엘의 눈물/파엘의 날개/파엘의 눈/파엘의 혈액',
+  '테즈카타라': '영양만점 수프/엄청 뜨거운 코코아/냠냠 쿠키/찌이인한 포옹/동화책/따뜻한 장갑/황금 나침반/호박 양초/장난감 상자/황금 인장',
+  '다브': '먼지 쌓인 책/아스트롤라베/검은 별/방울/빈 새장/판도라의 상자/룬 피라미드/스네코의 눈/외형질/시시오도시/현자의 돌/벨벳 초커',
+  '노누파이페': '축복받은 녹각/멋진 스카프/우아한 잎사귀/다이아몬드 왕관/모피 코트/반짝이/보석 상자/기분 나쁜 과일/인장 반지/아름다운 팔찌',
+  '탄스': '클로/크로스보우/쇠몽둥이/고기 써는 칼/사이/가시 박힌 건틀릿/탄스의 호각/투척용 도끼/전투용 망치/삼단 부메랑',
+  '바쿠': '피에 젖은 장미/속삭이는 귀걸이/바이올린/보존된 안개/말라비틀어진 발톱/기품 있는 망토/선택의 역설/오르골/귀족 양산/보석 박힌 가면',
 };
