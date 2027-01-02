@@ -42,7 +42,7 @@ public static partial class Entry
 	{
 		panelButtons.Clear();
 		var box = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-		box.AddThemeConstantOverride("separation", 10);
+		box.AddThemeConstantOverride("separation", 6);
 		var top = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
 		top.AddChild(Text("Card Scorer", 26, Colors.White));
 		top.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
@@ -57,6 +57,8 @@ public static partial class Entry
 		box.AddChild(Switch("자동 다음 판", () => autoRun, ToggleAutoRun, () => !off));
 		box.AddChild(PanelButton(50, ToggleLessMotion, () => (lessMotion ? "움직임 최소화:  켜짐 (눌러서 다시 보기)" : "움직임 최소화:  꺼짐", lessMotion ? OnColor : OffColor, !off)));
 		box.AddChild(Switch("기록하고 시트로 보내기", () => !off, Toggle, () => true));
+		box.AddChild(PanelButton(50, ToggleUndo, () => undoManager == null ? ("되돌리기 모드:  없음", OffColor, false)
+			: ("되돌리기 모드:  " + (undoOff ? "꺼짐" : "켜짐"), undoOff ? OffColor : OnColor, CanSwitchUndo)));
 		box.AddChild(Switch("아래 속도 설정", () => speedOn, ToggleSpeed, () => !off));
 		box.AddChild(Stepper(0, value => $"게임 속도:  {value}배"));
 		box.AddChild(Stepper(1, value => $"대기 속도 (전투):  {value}배"));
